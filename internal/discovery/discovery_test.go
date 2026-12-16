@@ -5,6 +5,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"testing"
 )
 
@@ -104,5 +106,139 @@ func TestResolveRootFollowsSymlinkedRoot(t *testing.T) {
 	}
 	if got != want {
 		t.Errorf("resolveRoot(%q) = %q, want %q", link, got, want)
+	}
+}
+
+// writeTree creates each file under root. Paths use forward slashes.
+func writeTree(t *testing.T, root string, files ...string) {
+	t.Helper()
+	for _, f := range files {
+		path := filepath.Join(root, filepath.FromSlash(f))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("test\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// assertFiles fails the test unless got equals want. want uses forward slashes.
+func assertFiles(t *testing.T, got []string, want ...string) {
+	t.Helper()
+	for i := range want {
+		want[i] = filepath.FromSlash(want[i])
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("DiscoverFiles() = %q, want %q", got, want)
+	}
+}
+
+func TestDiscoverFiles(t *testing.T) {
+	tests := []struct {
+		name  string
+		files []string
+		want  []string
+	}{
+		{"agents at root", []string{"AGENTS.md"}, []string{"AGENTS.md"}},
+		{"claude at root", []string{"CLAUDE.md"}, []string{"CLAUDE.md"}},
+		{"nested skill", []string{"skills/deploy/SKILL.md"}, []string{"skills/deploy/SKILL.md"}},
+		{"cursor rule", []string{".cursor/rules/style.mdc"}, []string{".cursor/rules/style.mdc"}},
+		{"claude rule", []string{".claude/rules/testing.md"}, []string{".claude/rules/testing.md"}},
+		{"copilot instructions", []string{".github/copilot-instructions.md"}, []string{".github/copilot-instructions.md"}},
+		{"mcp config", []string{".mcp.json"}, []string{".mcp.json"}},
+		{"ignores readme", []string{"README.md", "docs/guide.md"}, nil},
+		{"skips node_modules", []string{"AGENTS.md", "node_modules/pkg/AGENTS.md"}, []string{"AGENTS.md"}},
+		{"skips nested node_modules", []string{"web/node_modules/pkg/CLAUDE.md"}, nil},
+		{"skips .git", []string{".git/AGENTS.md"}, nil},
+		{"skips vendor", []string{"vendor/lib/SKILL.md"}, nil},
+		{"exclusion is case-sensitive", []string{"Vendor/SKILL.md"}, []string{"Vendor/SKILL.md"}},
+		{"directory named like agent file", []string{"AGENTS.md/notes.txt"}, nil},
+		{
+			"nested structure",
+			[]string{"a/b/c/d/AGENTS.md", "a/b/CLAUDE.md", "a/.cursor/rules/x.mdc", "a/b/c/README.md"},
+			[]string{"a/.cursor/rules/x.mdc", "a/b/CLAUDE.md", "a/b/c/d/AGENTS.md"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeTree(t, root, tc.files...)
+
+			got, err := DiscoverFiles(root)
+			if err != nil {
+				t.Fatalf("DiscoverFiles() error = %v", err)
+			}
+			assertFiles(t, got, tc.want...)
+		})
+	}
+}
+
+func TestDiscoverFilesRootNamedLikeExcludedDir(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "vendor")
+	writeTree(t, root, "AGENTS.md")
+
+	got, err := DiscoverFiles(root)
+	if err != nil {
+		t.Fatalf("DiscoverFiles() error = %v", err)
+	}
+	assertFiles(t, got, "AGENTS.md")
+}
+
+// Matching must use paths relative to root, or a root that happens to live
+// under a rules directory would make every .md file look like a rule.
+func TestDiscoverFilesMatchesRelativeToRoot(t *testing.T) {
+	root := filepath.Join(t.TempDir(), ".claude", "rules", "project")
+	writeTree(t, root, "README.md")
+
+	got, err := DiscoverFiles(root)
+	if err != nil {
+		t.Fatalf("DiscoverFiles() error = %v", err)
+	}
+	assertFiles(t, got)
+}
+
+func TestDiscoverFilesDoesNotFollowSymlinks(t *testing.T) {
+	outside := t.TempDir()
+	writeTree(t, outside, "AGENTS.md")
+
+	root := t.TempDir()
+	links := map[string]string{
+		"linked-dir": outside,                             // directory outside the repo
+		"CLAUDE.md":  filepath.Join(outside, "AGENTS.md"), // file outside the repo
+		"loop":       ".",                                 // would recurse forever if followed
+	}
+	for name, target := range links {
+		if err := os.Symlink(target, filepath.Join(root, name)); err != nil {
+			t.Skipf("symlinks not supported here: %v", err)
+		}
+	}
+
+	got, err := DiscoverFiles(root)
+	if err != nil {
+		t.Fatalf("DiscoverFiles() error = %v", err)
+	}
+	assertFiles(t, got)
+}
+
+func TestDiscoverFilesUnreadableDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a non-root Unix user for permission bits to apply")
+	}
+	root := t.TempDir()
+	writeTree(t, root, "AGENTS.md", "locked/CLAUDE.md")
+	locked := filepath.Join(root, "locked")
+	if err := os.Chmod(locked, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) }) // let t.TempDir remove it
+
+	files, err := DiscoverFiles(root)
+	if !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("DiscoverFiles() error = %v, want an error wrapping fs.ErrPermission", err)
+	}
+	if files != nil {
+		t.Errorf("DiscoverFiles() files = %q, want nil on error", files)
 	}
 }

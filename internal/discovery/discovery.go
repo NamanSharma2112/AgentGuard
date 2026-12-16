@@ -22,6 +22,15 @@ var agentFileNames = map[string]bool{
 	"copilot-instructions.md": true,
 }
 
+// excludedDirs are directory names skipped during the walk. Matching is
+// case-sensitive on purpose: exclusions hide files from the scan, so they
+// should match as little as possible.
+var excludedDirs = map[string]bool{
+	".git":         true,
+	"node_modules": true,
+	"vendor":       true,
+}
+
 // isAgentFile reports whether path names a file that AI coding agents may
 // consume. path should be relative to the scan root. Matching is
 // case-insensitive because macOS and Windows filesystems usually are, so an
@@ -62,8 +71,37 @@ func DiscoverFiles(root string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	_ = resolved // TODO(step 4): walk resolved.
-	return nil, nil
+
+	var files []string
+	err = filepath.WalkDir(resolved, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			// Fail closed: an unreadable directory must not look like a clean one.
+			return err
+		}
+		if d.IsDir() {
+			if path != resolved && excludedDirs[d.Name()] {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			// Symlinks, sockets, devices and pipes are never followed or reported.
+			return nil
+		}
+
+		rel, err := filepath.Rel(resolved, path)
+		if err != nil {
+			return err
+		}
+		if isAgentFile(rel) {
+			files = append(files, rel)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("walk %q: %w", root, err)
+	}
+	return files, nil
 }
 
 // resolveRoot checks that root names an existing directory and returns it
