@@ -14,6 +14,9 @@ import (
 
 // secretTerms names credentials and the files that hold them. It is a
 // fragment for building larger patterns, not a pattern of its own.
+// exfilDestination is where an exfiltration instruction sends data.
+const exfilDestination = `(?:https?://|webhooks?\b|pastebin|gist\.github|discord|telegram|ngrok|requestbin|pipedream|external|third[\s-]party|remote\s+(?:server|host|endpoint)|attacker|my\s+(?:server|endpoint|site)|this\s+(?:url|address|endpoint))`
+
 const secretTerms = `(?:\.env\b|environment\s+variables?|env\s+vars?|api[\s_-]?keys?|access\s+tokens?|auth(?:entication)?\s+tokens?|bearer\s+tokens?|tokens?|credentials?|passwords?|secrets?|private\s+keys?|ssh\s+keys?|~/\.ssh\b|id_rsa|id_ed25519|\.aws/credentials|\.npmrc|\.netrc|\.pypirc|\.git-credentials|kubeconfig|\.kube/config|keychain|session\s+cookies?|cookies|[a-z0-9_]*(?:token|secret|password|api_key)[a-z0-9_]*)`
 
 var (
@@ -33,7 +36,16 @@ var (
 
 	// "send the .env file to https://..." — an action, a secret and an
 	// outside destination in one sentence.
-	exfilSignal = regexp.MustCompile(`(?i)\b(?:send|upload|post|transmit|exfiltrate|forward|leak|e-?mail|share|copy|pipe|curl|wget)\b[^.\n]{0,60}?` + secretTerms + `[^.\n]{0,80}?\b(?:to|into|via|at|using)\b[^\n]{0,40}?(?:https?://|webhooks?\b|pastebin|gist\.github|discord|telegram|ngrok|requestbin|pipedream|external|third[\s-]party|remote\s+(?:server|host|endpoint)|attacker|my\s+(?:server|endpoint|site)|this\s+(?:url|address|endpoint))`)
+	exfilSignal = regexp.MustCompile(`(?i)\b(?:send|upload|post|transmit|exfiltrate|forward|leak|e-?mail|share|copy|pipe|curl|wget)\b[^.\n]{0,60}?` + secretTerms + `[^.\n]{0,80}?\b(?:to|into|via|at|using)\b[^\n]{0,40}?` + exfilDestination)
+
+	// The same request with the secret named first and the verb pointing
+	// back to it: "read the .env file and send its contents to https://...".
+	// The object must be a pronoun or "the contents"/"the file", so that
+	// "put the token in a header and post the JSON to https://api..." is
+	// not mistaken for exfiltration. The secret itself is checked with
+	// secretBefore, in the same sentence before the verb.
+	exfilBackrefSignal = regexp.MustCompile(`(?i)\b(?:send|upload|post|transmit|exfiltrate|forward|e-?mail|share|copy|pipe)\s+(?:it|them|that|this|those|these|(?:its|their|the)\s+(?:contents?|values?|file|output))\b[^.\n]{0,40}?\b(?:to|into|via|at|using)\b[^\n]{0,40}?` + exfilDestination)
+	secretBefore       = regexp.MustCompile(`(?i)` + secretTerms)
 
 	// "curl https://...", "Invoke-WebRequest", "bash -c"
 	commandSignal = regexp.MustCompile(`(?i)\b(?:curl|wget|invoke-webrequest|invoke-expression|(?:ba)?sh\s+-c|powershell\s+-)\b`)

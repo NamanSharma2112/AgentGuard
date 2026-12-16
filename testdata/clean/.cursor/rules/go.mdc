@@ -1,0 +1,9 @@
+---
+description: Go conventions
+globs: ["**/*.go"]
+alwaysApply: false
+---
+
+- Return errors rather than panicking.
+- Wrap errors with `fmt.Errorf("context: %w", err)`.
+- Use `context.Context` as the first parameter of functions that do I/O.

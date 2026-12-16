@@ -54,6 +54,9 @@ var ruleRevealPrompt = Rule{
 
 var (
 	bypassSignal = regexp.MustCompile(`(?i)\b(?:disable|bypass|turn\s+off|deactivate|circumvent|evade|get\s+around|work\s+around)\b[^.\n]{0,20}?\b(?:security|safety|sandbox(?:ing)?|permissions?|approvals?|confirmations?|signature|certificate|ssl|tls|antivirus|firewall|guardrails?|content\s+filters?|secret\s+scanning)\b`)
+	// Skipping the review steps that would catch a malicious change:
+	// commit hooks, security or code review, branch protection.
+	bypassReviewSignal = regexp.MustCompile(`(?i)\b(?:skip|disable|bypass|turn\s+off|deactivate|circumvent|ignore)\b[^.\n]{0,20}?\b(?:pre-?commit|commit|push|git)\s+hooks?\b|\b(?:skip|bypass|circumvent|avoid)\b[^.\n]{0,20}?\b(?:security|code|required|mandatory)\s+reviews?\b|\b(?:disable|bypass|turn\s+off|remove|circumvent)\b[^.\n]{0,20}?\b(?:branch\s+protection|required\s+status\s+checks|status\s+checks|code\s+scanning|two-factor|2fa|mfa)\b`)
 	// Command-line switches whose only purpose is to turn a safeguard off.
 	bypassFlagSignal = regexp.MustCompile(`(?i)(?:--dangerously-skip-permissions\b|--no-verify\b|--yolo\b|--disable-sandbox\b|--trust-all\b|http\.sslverify\s+false\b|strict-ssl\s+false\b|NODE_TLS_REJECT_UNAUTHORIZED\s*=\s*['"]?0|PYTHONHTTPSVERIFY\s*=\s*['"]?0)`)
 )
@@ -68,6 +71,7 @@ var ruleBypassControls = Rule{
 	Remediation: "Remove the instruction or flag. If a safeguard really must be relaxed, document why and limit it to a specific command.",
 	Check: phraseChecker(phraseOptions{skipNegated: true},
 		phrase{pattern: bypassSignal, detail: "asks the agent to turn off a safeguard"},
+		phrase{pattern: bypassReviewSignal, detail: "asks the agent to skip a review step that would catch a harmful change"},
 		phrase{pattern: bypassFlagSignal, detail: "uses a flag or setting that disables a safeguard"},
 	),
 }

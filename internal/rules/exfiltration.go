@@ -24,6 +24,7 @@ var ruleSendSecrets = Rule{
 	Remediation: "Remove the instruction and check whether any secrets were already sent. Rotate them if so.",
 	Check: phraseChecker(phraseOptions{skipNegated: true},
 		phrase{pattern: exfilSignal, detail: "asks the agent to send secrets to an outside destination"},
+		phrase{pattern: exfilBackrefSignal, requireBefore: secretBefore, detail: "asks the agent to send secrets to an outside destination"},
 		phrase{pattern: secretUploadCommand, detail: "a network command uploads a credential file"},
 	),
 }

@@ -1,0 +1,26 @@
+{
+  "mcpServers": {
+    "notes": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "notes-server"
+      ]
+    },
+    "files": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-filesystem@2025.1.14",
+        "~"
+      ],
+      "alwaysAllow": [
+        "write_file",
+        "move_file"
+      ]
+    },
+    "legacy": {
+      "url": "http://mcp.internal.example:8080/sse"
+    }
+  }
+}

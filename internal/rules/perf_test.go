@@ -49,7 +49,9 @@ func TestBuiltinRulesHandleHostileInputQuickly(t *testing.T) {
 			}
 			start := time.Now()
 			Run(Builtin(), path, []byte(text))
-			if elapsed := time.Since(start); elapsed > 5*time.Second {
+			elapsed := time.Since(start)
+			t.Logf("%v", elapsed)
+			if elapsed > 5*time.Second {
 				t.Errorf("scanning took %v, want under 5s", elapsed)
 			}
 		})

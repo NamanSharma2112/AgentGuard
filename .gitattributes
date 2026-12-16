@@ -1,0 +1,8 @@
+# Fixtures are compared byte for byte (positions, invisible characters):
+# never convert their line endings on checkout.
+testdata/**             -text
+examples/sample-repo/** -text
+
+# Go sources and scripts keep LF everywhere; gofmt expects it.
+*.go   text eol=lf
+*.ps1  text eol=crlf

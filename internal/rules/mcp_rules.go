@@ -3,7 +3,7 @@ package rules
 import (
 	"encoding/base64"
 	"fmt"
-	"net"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -573,8 +573,15 @@ func isLoopback(host string) bool {
 	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
 		return true
 	}
-	ip := net.ParseIP(host)
-	return ip != nil && (ip.IsLoopback() || ip.IsUnspecified())
+	// net/netip only parses addresses; the net package, which also opens
+	// connections, is deliberately not a dependency (see cmd/agentguard's
+	// tests).
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	ip = ip.Unmap() // ::ffff:127.0.0.1 is 127.0.0.1
+	return ip.IsLoopback() || ip.IsUnspecified()
 }
 
 // --- AG606: broad access to the host ----------------------------------------

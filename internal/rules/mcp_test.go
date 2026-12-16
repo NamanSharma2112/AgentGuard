@@ -129,6 +129,8 @@ func init() {
 				srv(`{"url": "http://mcp.example.com/sse"}`),
 				srv(`{"url": "ws://10.0.0.5:8080"}`),
 				srv(`{"httpUrl": "http://x.example"}`),
+				srv(`{"url": "http://[::ffff:10.0.0.5]:8080"}`),
+				srv(`{"url": "http://127.0.0.1.attacker.example"}`),
 			},
 			negative: []string{
 				srv(`{"url": "https://mcp.example.com/sse"}`),
@@ -136,6 +138,9 @@ func init() {
 				srv(`{"url": "http://127.0.0.1:8080/mcp"}`),
 				srv(`{"url": "http://[::1]:3000"}`),
 				srv(`{"url": "http://app.localhost"}`),
+				srv(`{"url": "http://127.8.9.10:8080"}`),
+				srv(`{"url": "http://[::ffff:127.0.0.1]:8080"}`),
+				srv(`{"url": "http://0.0.0.0:8080"}`),
 			},
 		},
 		"AG606": {

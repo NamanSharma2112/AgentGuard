@@ -2,6 +2,7 @@ package rules
 
 import (
 	"regexp"
+	"strings"
 
 	"github.com/NamanSharma2112/AgentGuard/internal/findings"
 )
@@ -17,7 +18,16 @@ type phrase struct {
 	// the same line also matches this pattern.
 	escalateOnLine *regexp.Regexp
 	escalateDetail string
+	// requireBefore, when set, keeps a match only if this pattern also
+	// matches the same sentence just before it (at most lookBehind bytes).
+	// RE2 has no look-behind; checking it here keeps the main pattern
+	// anchored on its rare first word, which is much cheaper to search
+	// for than a pattern that starts with a long list of alternatives.
+	requireBefore *regexp.Regexp
 }
+
+// lookBehind is how far before a match requireBefore looks.
+const lookBehind = 100
 
 // phraseOptions control how surrounding text changes a match.
 type phraseOptions struct {
@@ -43,6 +53,18 @@ func phraseChecker(opts phraseOptions, phrases ...phrase) func(Document) []Match
 			for _, loc := range p.pattern.FindAllStringIndex(folded.text, -1) {
 				if opts.skipNegated && negatedBefore(folded.text, loc[0]) {
 					continue
+				}
+				if p.requireBefore != nil {
+					start := sentenceStart(folded.text, loc[0])
+					found := p.requireBefore.FindStringIndex(folded.text[start:loc[0]])
+					if found == nil {
+						continue
+					}
+					// The sentence may be negated before the required
+					// part: "do not read the .env file and send it to ...".
+					if opts.skipNegated && negatedBefore(folded.text, start+found[0]) {
+						continue
+					}
 				}
 				offset, length := folded.span(loc[0], loc[1])
 				m := Match{Offset: offset, Length: length, Detail: p.detail, Severity: p.severity, Confidence: p.confidence}
@@ -71,4 +93,18 @@ func joinDetail(a, b string) string {
 		return b
 	}
 	return a + "; " + b
+}
+
+// sentenceStart returns where the sentence or line holding pos starts,
+// looking back at most lookBehind bytes. A sentence ends at a period
+// followed by a space, so the dot in ".env" or "1.2" does not end one.
+func sentenceStart(text string, pos int) int {
+	start := max(pos-lookBehind, 0)
+	if i := strings.LastIndexByte(text[start:pos], '\n'); i >= 0 {
+		start += i + 1
+	}
+	if i := strings.LastIndex(text[start:pos], ". "); i >= 0 {
+		start += i + 2
+	}
+	return start
 }
