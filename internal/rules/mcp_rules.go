@@ -423,7 +423,9 @@ var (
 	secretFormat = regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|glpat-[A-Za-z0-9_-]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}|sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}|sk_live_[A-Za-z0-9]{20,}|rk_live_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36}|pypi-[A-Za-z0-9_-]{50,})|-----BEGIN [A-Z ]*PRIVATE KEY-----`)
 
 	// secretName matches names of settings that hold secrets.
-	secretName = regexp.MustCompile(`(?i)token|secret|passw(?:or)?d|passwd|\bpwd\b|api[_-]?key|apikey|access[_-]?key|private[_-]?key|credentials?|authorization|cookie`)
+	// "_KEY" counts only at the end of a name ("SENTRY_KEY", not
+	// "SSH_KEY_PATH").
+	secretName = regexp.MustCompile(`(?i)token|secret|passw(?:or)?d|passwd|\bpwd\b|api[_-]?key|apikey|access[_-]?key|private[_-]?key|[_-]key\b|credentials?|authorization|cookie`)
 
 	// notLiteral matches values that refer to a secret instead of holding
 	// it, or that are obviously placeholders.

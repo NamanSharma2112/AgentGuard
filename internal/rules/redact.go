@@ -17,7 +17,7 @@ var (
 
 	// API_KEY=VALUE and "token": "VALUE". A value after a space, as in
 	// "--password VALUE", is not tied to its name and is not covered.
-	namedSecret = regexp.MustCompile(`(?i)[\w.-]*(?:token|secret|passw(?:or)?d|passwd|api[_-]?key|apikey|access[_-]?key|private[_-]?key|credentials?|cookie)[\w.-]*["']?\s*[:=]\s*["']?([^\s"'&,;]+)`)
+	namedSecret = regexp.MustCompile(`(?i)[\w.-]*(?:token|secret|passw(?:or)?d|passwd|api[_-]?key|apikey|access[_-]?key|private[_-]?key|[_-]key\b|credentials?|cookie)[\w.-]*["']?\s*[:=]\s*["']?([^\s"'&,;]+)`)
 
 	// "Authorization: Bearer VALUE"
 	authScheme = regexp.MustCompile(`(?i)\b(?:bearer|basic|token)\s+([A-Za-z0-9._~+/=-]{8,})`)

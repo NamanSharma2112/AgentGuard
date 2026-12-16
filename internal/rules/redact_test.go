@@ -33,6 +33,8 @@ func TestExcerptNeverShowsPartOfASecret(t *testing.T) {
 func TestRedactSecrets(t *testing.T) {
 	tests := []struct{ in, want string }{
 		{"export API_KEY=s3cr3tvalue123", "export API_KEY=<redacted>"},
+		{"SENTRY_KEY=9f8e7d6c5b4a3210 npm start", "SENTRY_KEY=<redacted> npm start"},
+		{"SSH_KEY_PATH=id_ed25519", "SSH_KEY_PATH=id_ed25519"},
 		{`"client_secret": "abcdef123456",`, `"client_secret": "<redacted>",`},
 		{"curl -H 'Authorization: Bearer abcdef123456' https://x.example", "curl -H 'Authorization: Bearer <redacted>' https://x.example"},
 		{"https://admin:hunter2@db.example/x", "https://admin:<redacted>@db.example/x"},
