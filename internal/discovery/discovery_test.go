@@ -61,7 +61,7 @@ func TestIsAgentFile(t *testing.T) {
 
 // discoverFiles returns only the files, for tests about file matching.
 func discoverFiles(root string) ([]string, error) {
-	r, err := Discover(root)
+	r, err := Discover(root, Options{})
 	if err != nil {
 		return nil, err
 	}
@@ -298,7 +298,7 @@ func TestDiscoverReportsAgentLinks(t *testing.T) {
 		}
 	}
 
-	got, err := Discover(root)
+	got, err := Discover(root, Options{})
 	if err != nil {
 		t.Fatalf("Discover() error = %v", err)
 	}
@@ -311,6 +311,30 @@ func TestDiscoverReportsAgentLinks(t *testing.T) {
 	}
 	if got.Root != want {
 		t.Errorf("Root = %q, want %q", got.Root, want)
+	}
+}
+
+func TestDiscoverExcludedDirs(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, "AGENTS.md", "vendor/AGENTS.md", "build/CLAUDE.md", "pkg/Build/CLAUDE.md")
+
+	tests := []struct {
+		name     string
+		excluded []string
+		want     []string
+	}{
+		{"defaults", nil, []string{"AGENTS.md", "build/CLAUDE.md", "pkg/Build/CLAUDE.md"}},
+		{"none", []string{}, []string{"AGENTS.md", "build/CLAUDE.md", "pkg/Build/CLAUDE.md", "vendor/AGENTS.md"}},
+		{"custom, case-sensitive", []string{"build"}, []string{"AGENTS.md", "pkg/Build/CLAUDE.md", "vendor/AGENTS.md"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := Discover(root, Options{ExcludedDirs: tc.excluded})
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertFiles(t, got.Files, tc.want...)
+		})
 	}
 }
 

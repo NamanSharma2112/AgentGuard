@@ -23,13 +23,19 @@ var agentFileNames = map[string]bool{
 	"copilot-instructions.md": true,
 }
 
-// excludedDirs are directory names skipped during the walk. Matching is
-// case-sensitive on purpose: exclusions hide files from the scan, so they
-// should match as little as possible.
-var excludedDirs = map[string]bool{
-	".git":         true,
-	"node_modules": true,
-	"vendor":       true,
+// DefaultExcludedDirs returns the directory names skipped when Options do
+// not say otherwise. Each call returns a new slice.
+func DefaultExcludedDirs() []string {
+	return []string{".git", "node_modules", "vendor"}
+}
+
+// Options control a walk. The zero value uses the defaults.
+type Options struct {
+	// ExcludedDirs are directory names skipped wherever they appear below
+	// the root. Matching is exact and case-sensitive on purpose: exclusions
+	// hide files from the scan, so they should match as little as possible.
+	// Nil means DefaultExcludedDirs; an empty, non-nil slice excludes nothing.
+	ExcludedDirs []string
 }
 
 // isAgentFile reports whether path names a file that AI coding agents may
@@ -80,14 +86,21 @@ type Result struct {
 }
 
 // Discover walks root and returns the agent files and the symbolic links
-// it found. It never follows symbolic links inside the tree and skips
-// .git, node_modules and vendor directories. It returns an error if any
+// it found. It never follows symbolic links inside the tree and skips the
+// excluded directories (by default .git, node_modules and vendor). It returns an error if any
 // part of the tree cannot be read, so an unreadable directory never looks
 // like a clean one.
-func Discover(root string) (*Result, error) {
+func Discover(root string, opts Options) (*Result, error) {
 	resolved, err := resolveRoot(root)
 	if err != nil {
 		return nil, err
+	}
+	if opts.ExcludedDirs == nil {
+		opts.ExcludedDirs = DefaultExcludedDirs()
+	}
+	excluded := make(map[string]bool, len(opts.ExcludedDirs))
+	for _, name := range opts.ExcludedDirs {
+		excluded[name] = true
 	}
 
 	result := &Result{Root: resolved}
@@ -97,7 +110,7 @@ func Discover(root string) (*Result, error) {
 			return err
 		}
 		if d.IsDir() {
-			if path != resolved && excludedDirs[d.Name()] {
+			if path != resolved && excluded[d.Name()] {
 				return fs.SkipDir
 			}
 			return nil

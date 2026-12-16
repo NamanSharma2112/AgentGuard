@@ -26,6 +26,9 @@ type Options struct {
 	MaxFileSize int64
 	// Rules are applied to each file. Nil means rules.Builtin().
 	Rules []rules.Rule
+	// ExcludedDirs are directory names not scanned. Nil means
+	// discovery.DefaultExcludedDirs; an empty, non-nil slice excludes nothing.
+	ExcludedDirs []string
 }
 
 // Result is the outcome of a scan.
@@ -50,7 +53,7 @@ func Scan(root string, opts Options) (*Result, error) {
 		opts.Rules = rules.Builtin()
 	}
 
-	found, err := discovery.Discover(root)
+	found, err := discovery.Discover(root, discovery.Options{ExcludedDirs: opts.ExcludedDirs})
 	if err != nil {
 		return nil, err
 	}

@@ -29,6 +29,8 @@ const (
 	CategoryMCP             Category = "mcp-config"
 	// CategoryCoverage is for files the scanner could not fully inspect.
 	CategoryCoverage Category = "scan-coverage"
+	// CategoryCustom is for rules defined in a configuration file.
+	CategoryCustom Category = "custom"
 )
 
 // Target selects which kind of file a rule inspects.
@@ -223,7 +225,7 @@ func excerpt(text string, offset, length int) string {
 		end++
 	}
 	shown := replaceSpans(text[start:end], spans, start-lo)
-	return findings.Sanitize(strings.TrimRight(shown, "\r"), findings.DefaultEvidenceLength)
+	return findings.Sanitize(strings.TrimSpace(shown), findings.DefaultEvidenceLength)
 }
 
 // secretContext is how far around an excerpt to look for credentials that

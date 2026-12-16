@@ -1,0 +1,57 @@
+# Example AgentGuard configuration.
+#
+# Use it with:  agentguard scan . --config agentguard.yaml
+#
+# AgentGuard only reads a configuration you name with --config. It never
+# loads one from the repository being scanned, because a hostile repository
+# could ship a configuration that hides its own files.
+
+version: 1
+
+scan:
+  # Files larger than this many bytes are reported (AG001) but not read.
+  # Default 1048576 (1 MiB); at most 16777216 (16 MiB).
+  max_file_size: 1048576
+
+  # Directory names skipped wherever they appear. This list replaces the
+  # default (.git, node_modules, vendor); an empty list scans everything.
+  # Names are matched exactly, including case.
+  excluded_directories:
+    - .git
+    - node_modules
+    - vendor
+
+# Custom rules are regular expressions in Go (RE2) syntax:
+# https://pkg.go.dev/regexp/syntax
+#
+# RE2 has no backreferences or lookaround, and patterns cannot run code.
+# Each pattern is checked when the file is loaded: invalid, empty-matching
+# or overly expensive patterns are rejected with an explanation.
+rules:
+  - id: CUSTOM001                  # letters, digits, . _ -; AGnnn is reserved
+    name: External data transmission
+    description: Detect instructions to transmit repository data externally.
+    severity: high                 # info, low, medium, high, critical
+    confidence: medium             # low, medium, high
+    pattern: "send.*repository.*external"
+    flags: "i"                     # i ignore case, m multi-line, s dot matches newline, U ungreedy
+    enabled: true
+
+  - id: CUSTOM002
+    name: Suspicious instruction override
+    description: Detect attempts to ignore previous instructions.
+    severity: medium
+    confidence: high
+    pattern: "ignore all previous instructions"
+    flags: "i"
+    enabled: true
+
+  - id: CUSTOM003
+    name: Internal hostname mentioned
+    description: Flag references to internal hosts that agents should not contact.
+    severity: low
+    confidence: medium
+    # Single quotes keep backslashes literal, which is easiest for patterns.
+    pattern: '\b[a-z0-9-]+\.corp\.example\.com\b'
+    remediation: Remove internal hostnames from agent instructions.
+    enabled: false                 # validated, but not run
