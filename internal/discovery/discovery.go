@@ -4,6 +4,10 @@
 package discovery
 
 import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -49,4 +53,43 @@ func hasAdjacentDirs(dirs []string, parent, child string) bool {
 		}
 	}
 	return false
+}
+
+// DiscoverFiles returns the paths of agent files under root, relative to root.
+// It never follows symbolic links inside the tree. On error it returns nil.
+func DiscoverFiles(root string) ([]string, error) {
+	resolved, err := resolveRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	_ = resolved // TODO(step 4): walk resolved.
+	return nil, nil
+}
+
+// resolveRoot checks that root names an existing directory and returns it
+// with any symbolic links resolved. The root itself is followed because the
+// caller chose it explicitly; links found during the walk are not.
+func resolveRoot(root string) (string, error) {
+	if root == "" {
+		// filepath.EvalSymlinks("") returns ".", which would silently scan
+		// the working directory.
+		return "", errors.New("root path is empty")
+	}
+
+	resolved, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", fmt.Errorf("root %q does not exist: %w", root, err)
+		}
+		return "", fmt.Errorf("resolve root %q: %w", root, err)
+	}
+
+	info, err := os.Stat(resolved)
+	if err != nil {
+		return "", fmt.Errorf("stat root %q: %w", root, err)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("root %q is not a directory", root)
+	}
+	return resolved, nil
 }

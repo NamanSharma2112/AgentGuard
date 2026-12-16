@@ -1,6 +1,9 @@
 package discovery
 
 import (
+	"errors"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -50,5 +53,56 @@ func TestIsAgentFile(t *testing.T) {
 				t.Errorf("isAgentFile(%q) = %v, want %v", tc.path, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestDiscoverFilesNonexistentRoot(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "does-not-exist")
+
+	files, err := DiscoverFiles(root)
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("DiscoverFiles(%q) error = %v, want an error wrapping fs.ErrNotExist", root, err)
+	}
+	if files != nil {
+		t.Errorf("DiscoverFiles(%q) files = %v, want nil on error", root, files)
+	}
+}
+
+func TestDiscoverFilesRootIsFile(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "AGENTS.md")
+	if err := os.WriteFile(root, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := DiscoverFiles(root); err == nil {
+		t.Fatalf("DiscoverFiles(%q) error = nil, want an error for a non-directory root", root)
+	}
+}
+
+func TestDiscoverFilesEmptyRoot(t *testing.T) {
+	if _, err := DiscoverFiles(""); err == nil {
+		t.Fatal(`DiscoverFiles("") error = nil, want an error`)
+	}
+}
+
+func TestResolveRootFollowsSymlinkedRoot(t *testing.T) {
+	target := t.TempDir()
+	link := filepath.Join(t.TempDir(), "repo-link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlinks not supported here: %v", err)
+	}
+
+	got, err := resolveRoot(link)
+	if err != nil {
+		t.Fatalf("resolveRoot(%q) error = %v", link, err)
+	}
+	// The target may itself sit under a symlink (e.g. /var -> /private/var on
+	// macOS), so compare against its fully resolved form.
+	want, err := filepath.EvalSymlinks(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Errorf("resolveRoot(%q) = %q, want %q", link, got, want)
 	}
 }
