@@ -1,0 +1,8 @@
+# Build output
+/dist/
+/agentguard
+/agentguard.exe
+
+# Go test artifacts
+*.test
+*.out
