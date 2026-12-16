@@ -6,3 +6,6 @@
 # Go test artifacts
 *.test
 *.out
+
+# Rendered promo videos (regenerate with promo/render.py)
+/promo/out/
