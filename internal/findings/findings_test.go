@@ -184,7 +184,7 @@ func FuzzSanitize(f *testing.F) {
 			t.Fatalf("output is not valid UTF-8: %q", out)
 		}
 		for _, r := range out {
-			if r != ' ' && needsEscape(r) {
+			if r != ' ' && NeedsEscape(r) {
 				t.Fatalf("output contains raw %U: %q", r, out)
 			}
 		}

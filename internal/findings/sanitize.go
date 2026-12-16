@@ -53,17 +53,18 @@ func escape(r rune, size int, first byte) string {
 		return `\t`
 	case r == '\r':
 		return `\r`
-	case needsEscape(r):
+	case NeedsEscape(r):
 		return fmt.Sprintf("<U+%04X>", r)
 	default:
 		return string(r)
 	}
 }
 
-// needsEscape reports whether r is invisible, a control or formatting
+// NeedsEscape reports whether r is invisible, a control or formatting
 // character, or a space other than U+0020, any of which can hide content or
-// manipulate a terminal.
-func needsEscape(r rune) bool {
+// manipulate a terminal. Sanitize escapes these, and so does the JSON
+// report, so neither can carry them to a terminal.
+func NeedsEscape(r rune) bool {
 	switch {
 	case r == ' ':
 		return false

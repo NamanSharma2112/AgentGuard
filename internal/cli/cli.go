@@ -1,0 +1,403 @@
+// Package cli implements the agentguard command line. Run takes the
+// arguments and output streams and returns the exit status, so the whole
+// command can be tested in-process; cmd/agentguard only calls os.Exit.
+package cli
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"text/tabwriter"
+
+	"github.com/NamanSharma2112/AgentGuard/internal/config"
+	"github.com/NamanSharma2112/AgentGuard/internal/findings"
+	"github.com/NamanSharma2112/AgentGuard/internal/reporter"
+	"github.com/NamanSharma2112/AgentGuard/internal/scanner"
+)
+
+// Exit statuses. Findings and failures are kept apart so that a CI job can
+// tell "the scan found something" from "the scan did not run".
+const (
+	ExitOK       = 0 // the command succeeded; no finding reached --fail-on
+	ExitFindings = 1 // the scan completed and a finding reached --fail-on
+	ExitUsage    = 2 // invalid arguments, flag values or configuration
+	ExitError    = 3 // the scan or the output failed
+)
+
+const usage = `AgentGuard scans the files AI coding agents read as instructions or
+configuration (AGENTS.md, CLAUDE.md, SKILL.md, .mcp.json, Copilot and Cursor
+rules) for hidden text, prompt injection, data exfiltration and risky MCP
+servers. It only reads files: nothing is run, changed or sent anywhere.
+
+Usage:
+  agentguard scan [PATH] [flags]   Scan the repository at PATH (default ".")
+  agentguard rules list [flags]    List the rules a scan applies
+  agentguard version               Print the version
+  agentguard help [COMMAND]        Show help for a command
+
+Run 'agentguard scan --help' for the scan flags and exit statuses.
+
+A report with no findings does not prove a repository is safe.
+`
+
+const scanUsage = `Usage: agentguard scan [PATH] [flags]
+
+Scan the AI agent instruction and configuration files in the repository at
+PATH (default: the current directory). Files are only read: nothing is run,
+changed or sent anywhere.
+
+Flags:
+  --format FORMAT    Output format: text or json (default text).
+  --severity LEVEL   Show only findings at or above LEVEL (default info).
+  --fail-on LEVEL    Exit with status 1 if any finding is at or above LEVEL,
+                     including findings hidden by --severity (default none).
+  --config FILE      Read settings and custom rules from FILE. AgentGuard never
+                     loads a configuration from the repository it scans.
+  -h, --help         Show this help.
+
+LEVEL is one of critical, high, medium, low or info; --fail-on also takes none.
+Flags may come before or after PATH.
+
+Exit status:
+  0  The scan completed and no finding reached --fail-on.
+  1  The scan completed and a finding reached --fail-on.
+  2  Invalid arguments, flag values or configuration.
+  3  The scan could not complete, for example a directory could not be read.
+
+Examples:
+  agentguard scan .
+  agentguard scan ./repo --severity medium
+  agentguard scan . --format json > report.json
+  agentguard scan . --fail-on high --config agentguard.yaml
+`
+
+const rulesUsage = `Usage: agentguard rules list [flags]
+
+List the rules a scan applies: the file checks, the built-in rules and any
+custom rules from --config.
+
+Flags:
+  --config FILE   Include the custom rules from FILE.
+  -h, --help      Show this help.
+`
+
+const versionUsage = `Usage: agentguard version
+
+Print the version of agentguard.
+`
+
+// Run runs the command line args (without the program name), writing
+// results to stdout and messages to stderr, and returns the exit status.
+func Run(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprint(stderr, usage)
+		return ExitUsage
+	}
+	switch cmd, rest := args[0], args[1:]; cmd {
+	case "scan":
+		return runScan(rest, stdout, stderr)
+	case "rules":
+		return runRules(rest, stdout, stderr)
+	case "version", "--version":
+		return runVersion(rest, stdout, stderr)
+	case "help", "-h", "-help", "--help":
+		return runHelp(rest, stdout, stderr)
+	default:
+		return usageError(stderr, "", fmt.Sprintf("unknown command %q", cmd))
+	}
+}
+
+func runHelp(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprint(stdout, usage)
+		return ExitOK
+	}
+	text, ok := map[string]string{
+		"scan": scanUsage, "rules": rulesUsage, "version": versionUsage,
+	}[args[0]]
+	if !ok || len(args) > 1 {
+		return usageError(stderr, "", fmt.Sprintf("no help for %q", strings.Join(args, " ")))
+	}
+	fmt.Fprint(stdout, text)
+	return ExitOK
+}
+
+// scanOptions are the parsed and validated scan flags.
+type scanOptions struct {
+	path        string
+	json        bool
+	minSeverity findings.Severity
+	failOn      findings.Severity // zero: never fail on findings
+	configPath  string
+}
+
+func runScan(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("scan")
+	format := fs.String("format", "text", "")
+	severity := fs.String("severity", "info", "")
+	failOn := fs.String("fail-on", "none", "")
+	configPath := fs.String("config", "", "")
+
+	paths, err := parseArgs(fs, args)
+	if errors.Is(err, flag.ErrHelp) {
+		fmt.Fprint(stdout, scanUsage)
+		return ExitOK
+	}
+	if err != nil {
+		return usageError(stderr, "scan", err.Error())
+	}
+
+	opts := scanOptions{path: ".", configPath: *configPath}
+	switch len(paths) {
+	case 0:
+	case 1:
+		opts.path = paths[0]
+	default:
+		return usageError(stderr, "scan", fmt.Sprintf("expected one path, got %d: %s", len(paths), strings.Join(paths, " ")))
+	}
+	switch strings.ToLower(*format) {
+	case "text":
+	case "json":
+		opts.json = true
+	default:
+		return usageError(stderr, "scan", fmt.Sprintf("invalid --format %q: want text or json", *format))
+	}
+	if opts.minSeverity, err = findings.ParseSeverity(*severity); err != nil {
+		return usageError(stderr, "scan", "--severity: "+err.Error())
+	}
+	if !strings.EqualFold(strings.TrimSpace(*failOn), "none") {
+		if opts.failOn, err = findings.ParseSeverity(*failOn); err != nil {
+			return usageError(stderr, "scan", "--fail-on: "+err.Error()+" or none")
+		}
+	}
+
+	cfg, err := loadConfig(opts.configPath)
+	if err != nil {
+		printError(stderr, err)
+		return ExitUsage
+	}
+	if status, err := checkDirectory(opts.path); err != nil {
+		printError(stderr, err)
+		return status
+	}
+
+	res, err := scanner.Scan(opts.path, scanner.Options{
+		MaxFileSize:  cfg.MaxFileSize,
+		ExcludedDirs: cfg.ExcludedDirs,
+		Rules:        cfg.Rules(),
+	})
+	if err != nil {
+		printError(stderr, fmt.Errorf("scan failed: %w", err))
+		return ExitError
+	}
+
+	report := reporter.NewReport("agentguard", Version(), repositoryName(opts.path),
+		len(res.Files), res.Scanned, opts.minSeverity, res.Findings)
+	write := reporter.Terminal
+	if opts.json {
+		write = reporter.JSON
+	}
+	if err := write(stdout, report); err != nil {
+		printError(stderr, fmt.Errorf("write report: %w", err))
+		return ExitError
+	}
+
+	// --fail-on looks at every finding, not only those shown: hiding
+	// low-severity noise from the report must not weaken a CI gate.
+	if opts.failOn != 0 {
+		for _, f := range res.Findings {
+			if f.Severity.AtLeast(opts.failOn) {
+				return ExitFindings
+			}
+		}
+	}
+	return ExitOK
+}
+
+func runRules(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		return usageError(stderr, "rules", "missing subcommand: want 'agentguard rules list'")
+	}
+	switch args[0] {
+	case "list":
+	case "help":
+		fmt.Fprint(stdout, rulesUsage)
+		return ExitOK
+	case "-h", "-help", "--help":
+		fmt.Fprint(stdout, rulesUsage)
+		return ExitOK
+	default:
+		return usageError(stderr, "rules", fmt.Sprintf("unknown subcommand %q: want 'list'", args[0]))
+	}
+
+	fs := newFlagSet("rules list")
+	configPath := fs.String("config", "", "")
+	extra, err := parseArgs(fs, args[1:])
+	if errors.Is(err, flag.ErrHelp) {
+		fmt.Fprint(stdout, rulesUsage)
+		return ExitOK
+	}
+	if err != nil {
+		return usageError(stderr, "rules", err.Error())
+	}
+	if len(extra) > 0 {
+		return usageError(stderr, "rules", fmt.Sprintf("unexpected argument %q", extra[0]))
+	}
+	cfg, err := loadConfig(*configPath)
+	if err != nil {
+		printError(stderr, err)
+		return ExitUsage
+	}
+
+	all := append(scanner.FileRules(), cfg.Rules()...)
+	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "ID\tSEVERITY\tCONFIDENCE\tCATEGORY\tTITLE")
+	for _, r := range all {
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", clean(r.ID), r.Severity, r.Confidence, r.Category, clean(r.Title))
+	}
+	if err := tw.Flush(); err != nil {
+		printError(stderr, fmt.Errorf("write rule list: %w", err))
+		return ExitError
+	}
+	fmt.Fprintf(stdout, "\n%d rules.", len(all))
+	if n := len(cfg.DisabledRules); n > 0 {
+		fmt.Fprintf(stdout, " Disabled in the configuration: %s.", clean(strings.Join(cfg.DisabledRules, ", ")))
+	}
+	fmt.Fprintln(stdout, " Severities and confidences are defaults; a rule may raise or lower them for a particular finding.")
+	return ExitOK
+}
+
+func runVersion(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 {
+		if len(args) == 1 && isHelp(args[0]) {
+			fmt.Fprint(stdout, versionUsage)
+			return ExitOK
+		}
+		return usageError(stderr, "version", fmt.Sprintf("unexpected argument %q", args[0]))
+	}
+	fmt.Fprintln(stdout, versionText())
+	return ExitOK
+}
+
+// newFlagSet returns a flag set that reports errors instead of exiting
+// and prints nothing itself: the commands print their own usage.
+func newFlagSet(name string) *flag.FlagSet {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.Usage = func() {}
+	return fs
+}
+
+// parseArgs parses flags that may come before, between or after
+// positional arguments ("scan . --format json"), which the flag package
+// does not support on its own: it stops at the first non-flag. Everything
+// after a "--" argument is positional, so a path that starts with "-" can
+// be given as "scan -- -dir".
+func parseArgs(fs *flag.FlagSet, args []string) ([]string, error) {
+	var rest []string
+	for i, a := range args {
+		if a == "--" {
+			args, rest = args[:i], args[i+1:]
+			break
+		}
+	}
+	var positional []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return nil, flagError(err)
+		}
+		args = fs.Args()
+		if len(args) == 0 {
+			break
+		}
+		positional = append(positional, args[0])
+		args = args[1:]
+	}
+	return append(positional, rest...), nil
+}
+
+// flagError rewords the flag package's messages, which name flags with a
+// single dash ("-bogus"), to match the documented "--bogus" form.
+func flagError(err error) error {
+	const unknown = "flag provided but not defined: -"
+	if msg := err.Error(); strings.HasPrefix(msg, unknown) {
+		return fmt.Errorf("unknown flag --%s", strings.TrimPrefix(msg, unknown))
+	}
+	if msg := err.Error(); strings.HasPrefix(msg, "flag needs an argument: -") {
+		return fmt.Errorf("flag --%s needs a value", strings.TrimPrefix(msg, "flag needs an argument: -"))
+	}
+	return err
+}
+
+func isHelp(arg string) bool {
+	return arg == "-h" || arg == "-help" || arg == "--help"
+}
+
+// loadConfig loads the configuration at path, or the defaults when path is
+// empty. AgentGuard never looks for a configuration on its own: one found
+// inside the scanned repository would let the repository switch off the
+// checks meant to inspect it.
+func loadConfig(path string) (*config.Config, error) {
+	if path == "" {
+		return config.Default(), nil
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		return nil, fmt.Errorf("invalid configuration:\n%w", err)
+	}
+	return cfg, nil
+}
+
+// checkDirectory validates the path to scan before the scan starts, so a
+// mistyped path is reported as a usage error rather than a scan failure.
+func checkDirectory(path string) (int, error) {
+	info, err := os.Stat(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return ExitUsage, fmt.Errorf("path %q does not exist", path)
+	case err != nil:
+		return ExitError, fmt.Errorf("cannot access %q: %w", path, err)
+	case !info.IsDir():
+		return ExitUsage, fmt.Errorf("path %q is not a directory; give the repository's root directory", path)
+	}
+	return ExitOK, nil
+}
+
+// repositoryName is the name shown in reports: the scanned directory's own
+// name, not its full path, which can reveal a user name or a private
+// directory layout when a report is shared.
+func repositoryName(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return filepath.Base(path)
+	}
+	return filepath.Base(abs)
+}
+
+func usageError(stderr io.Writer, command, msg string) int {
+	printError(stderr, errors.New(msg))
+	help := "agentguard --help"
+	if command != "" {
+		help = "agentguard " + command + " --help"
+	}
+	fmt.Fprintf(stderr, "Run '%s' for usage.\n", help)
+	return ExitUsage
+}
+
+// printError writes err to stderr, one sanitized line at a time: error
+// messages can contain file names from the scanned repository.
+func printError(stderr io.Writer, err error) {
+	for i, line := range strings.Split(err.Error(), "\n") {
+		prefix := "agentguard: "
+		if i > 0 {
+			prefix = "  "
+		}
+		fmt.Fprintf(stderr, "%s%s\n", prefix, clean(line))
+	}
+}
+
+func clean(s string) string { return findings.Sanitize(s, 1000) }
