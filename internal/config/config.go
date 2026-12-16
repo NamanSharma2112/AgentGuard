@@ -124,7 +124,7 @@ func Parse(name string, data []byte) (*Config, error) {
 	}
 	p := &parser{name: name}
 	cfg := p.config(doc.Content[0])
-	if err := errors.Join(p.errs...); err != nil {
+	if err := p.err(); err != nil {
 		return nil, err
 	}
 	return cfg, nil
@@ -132,11 +132,29 @@ func Parse(name string, data []byte) (*Config, error) {
 
 type parser struct {
 	name string
-	errs []error
+	errs []lineError
 }
 
+// lineError is a problem at a line of the configuration file.
+type lineError struct {
+	line int
+	msg  string
+}
+
+func (e lineError) Error() string { return e.msg }
+
 func (p *parser) errorf(n *yaml.Node, format string, args ...any) {
-	p.errs = append(p.errs, fmt.Errorf("%s:%d: %s", p.name, n.Line, fmt.Sprintf(format, args...)))
+	p.errs = append(p.errs, lineError{n.Line, fmt.Sprintf("%s:%d: %s", p.name, n.Line, fmt.Sprintf(format, args...))})
+}
+
+// err returns every problem found, in file order.
+func (p *parser) err() error {
+	slices.SortStableFunc(p.errs, func(a, b lineError) int { return a.line - b.line })
+	errs := make([]error, len(p.errs))
+	for i, e := range p.errs {
+		errs[i] = e
+	}
+	return errors.Join(errs...)
 }
 
 func (p *parser) config(root *yaml.Node) *Config {

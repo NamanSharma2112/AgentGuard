@@ -174,15 +174,21 @@ rules:
 	if err == nil {
 		t.Fatal("Parse() error = nil")
 	}
-	for _, want := range []string{
+	// Every problem, in file order.
+	want := []string{
 		"c.yaml:3: max_file_size",
 		`c.yaml:7: rules[0] (C1): severity "extreme"`,
 		"c.yaml:9: rules[0] (C1): invalid pattern",
-		`c.yaml:11: rules[1]: unknown key "nmae"`,
 		`c.yaml:10: rules[1] (C2): missing "name"`,
-	} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error does not mention %q:\n%v", want, err)
+		`c.yaml:11: rules[1]: unknown key "nmae"`,
+	}
+	lines := strings.Split(err.Error(), "\n")
+	if len(lines) != len(want) {
+		t.Fatalf("got %d problems, want %d:\n%v", len(lines), len(want), err)
+	}
+	for i := range want {
+		if !strings.HasPrefix(lines[i], want[i]) {
+			t.Errorf("problem %d = %q, want it to start with %q", i, lines[i], want[i])
 		}
 	}
 }
