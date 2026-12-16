@@ -174,7 +174,7 @@ func TestNormalizeDeduplicates(t *testing.T) {
 // properties that must hold for every string, not just hand-picked ones.
 // Run with: go test -fuzz=FuzzSanitize ./internal/findings
 func FuzzSanitize(f *testing.F) {
-	for _, seed := range []string{"", "plain", "\x1b[2J", "a‮b", "\xff\xfe", "日本語​"} {
+	for _, seed := range []string{"", "plain", "\x1b[2J", "a\u202eb", "\xff\xfe", "日本語\u200b"} {
 		f.Add(seed, 20)
 	}
 	f.Fuzz(func(t *testing.T, in string, maxLen int) {

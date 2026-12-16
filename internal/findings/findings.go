@@ -102,11 +102,15 @@ func ParseConfidence(text string) (Confidence, error) {
 
 // Finding is one detected issue at one location.
 type Finding struct {
-	RuleID      string
-	Title       string
+	RuleID string
+	Title  string
+	// Description explains what the rule detects and why it matters.
 	Description string
-	Severity    Severity
-	Confidence  Confidence
+	// Detail explains this particular match, for example which character
+	// was found. Like Evidence, it is sanitized.
+	Detail     string
+	Severity   Severity
+	Confidence Confidence
 	// File is relative to the scan root.
 	File string
 	// Line and Column are 1-based. Column counts Unicode code points, not
