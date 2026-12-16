@@ -1,0 +1,142 @@
+// Package findings defines the result of a scan: what was detected, where,
+// how serious it would be, and how sure the rule is. It has no knowledge of
+// how findings are produced or presented.
+package findings
+
+import (
+	"cmp"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+// Severity is how much harm a finding could cause if it is a true positive.
+// Higher values are more severe. The zero value is invalid, so a rule that
+// forgets to set a severity is caught instead of silently becoming INFO.
+type Severity int
+
+const (
+	SeverityInfo Severity = iota + 1
+	SeverityLow
+	SeverityMedium
+	SeverityHigh
+	SeverityCritical
+)
+
+var severityNames = map[Severity]string{
+	SeverityInfo:     "INFO",
+	SeverityLow:      "LOW",
+	SeverityMedium:   "MEDIUM",
+	SeverityHigh:     "HIGH",
+	SeverityCritical: "CRITICAL",
+}
+
+func (s Severity) String() string {
+	if name, ok := severityNames[s]; ok {
+		return name
+	}
+	return fmt.Sprintf("UNKNOWN(%d)", int(s))
+}
+
+// Valid reports whether s is one of the defined severities.
+func (s Severity) Valid() bool {
+	_, ok := severityNames[s]
+	return ok
+}
+
+// AtLeast reports whether s is as severe as threshold or more.
+func (s Severity) AtLeast(threshold Severity) bool {
+	return s >= threshold
+}
+
+// ParseSeverity converts a name such as "high" to a Severity, ignoring case
+// and surrounding spaces.
+func ParseSeverity(text string) (Severity, error) {
+	for s, name := range severityNames {
+		if strings.EqualFold(strings.TrimSpace(text), name) {
+			return s, nil
+		}
+	}
+	return 0, fmt.Errorf("invalid severity %q: want one of critical, high, medium, low, info", text)
+}
+
+// Confidence is how likely a finding is to be a true positive.
+// The zero value is invalid.
+type Confidence int
+
+const (
+	ConfidenceLow Confidence = iota + 1
+	ConfidenceMedium
+	ConfidenceHigh
+)
+
+var confidenceNames = map[Confidence]string{
+	ConfidenceLow:    "LOW",
+	ConfidenceMedium: "MEDIUM",
+	ConfidenceHigh:   "HIGH",
+}
+
+func (c Confidence) String() string {
+	if name, ok := confidenceNames[c]; ok {
+		return name
+	}
+	return fmt.Sprintf("UNKNOWN(%d)", int(c))
+}
+
+// Valid reports whether c is one of the defined confidence levels.
+func (c Confidence) Valid() bool {
+	_, ok := confidenceNames[c]
+	return ok
+}
+
+// ParseConfidence converts a name such as "medium" to a Confidence.
+func ParseConfidence(text string) (Confidence, error) {
+	for c, name := range confidenceNames {
+		if strings.EqualFold(strings.TrimSpace(text), name) {
+			return c, nil
+		}
+	}
+	return 0, fmt.Errorf("invalid confidence %q: want one of high, medium, low", text)
+}
+
+// Finding is one detected issue at one location.
+type Finding struct {
+	RuleID      string
+	Title       string
+	Description string
+	Severity    Severity
+	Confidence  Confidence
+	// File is relative to the scan root.
+	File string
+	// Line and Column are 1-based. Column counts Unicode code points, not
+	// bytes. A Line of 0 means the finding applies to the whole file.
+	Line   int
+	Column int
+	// Evidence is a short excerpt that has already been passed through
+	// Sanitize, so it is safe to print.
+	Evidence    string
+	Remediation string
+}
+
+// Normalize sorts findings into their canonical order (file, line, column,
+// rule ID) and removes duplicates: findings from the same rule at the same
+// location. It modifies and returns the given slice.
+func Normalize(fs []Finding) []Finding {
+	slices.SortFunc(fs, compare)
+	return slices.CompactFunc(fs, func(a, b Finding) bool {
+		return a.RuleID == b.RuleID && a.File == b.File && a.Line == b.Line && a.Column == b.Column
+	})
+}
+
+func compare(a, b Finding) int {
+	return cmp.Or(
+		// Compare slash forms so the order is identical on every OS.
+		strings.Compare(filepath.ToSlash(a.File), filepath.ToSlash(b.File)),
+		cmp.Compare(a.Line, b.Line),
+		cmp.Compare(a.Column, b.Column),
+		strings.Compare(a.RuleID, b.RuleID),
+		cmp.Compare(b.Severity, a.Severity), // tie-breakers keep the order total
+		strings.Compare(a.Evidence, b.Evidence),
+	)
+}
