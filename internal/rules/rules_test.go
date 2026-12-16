@@ -329,3 +329,17 @@ func TestValidateReportsAllProblems(t *testing.T) {
 		}
 	}
 }
+
+func TestBidiGroupsControlsPerLine(t *testing.T) {
+	text := "access = \"user\u202e \u2066// admin\u2069 \u2066\"\nsecond \u202e line\nplain line\n"
+	got := Run([]Rule{ruleBidi}, "AGENTS.md", []byte(text))
+	if len(got) != 2 {
+		t.Fatalf("Run() returned %d findings, want one per affected line (2): %+v", len(got), got)
+	}
+	if got[0].Line != 1 || got[0].Column != 15 || !strings.Contains(got[0].Detail, "4 bidirectional characters") {
+		t.Errorf("first finding = %d:%d %q, want 1:15 mentioning 4 characters", got[0].Line, got[0].Column, got[0].Detail)
+	}
+	if got[1].Line != 2 || got[1].Severity != findings.SeverityHigh {
+		t.Errorf("second finding = line %d severity %v, want line 2 HIGH", got[1].Line, got[1].Severity)
+	}
+}

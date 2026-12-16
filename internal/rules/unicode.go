@@ -52,34 +52,75 @@ var ruleBidi = Rule{
 	Check:       checkBidi,
 }
 
+// checkBidi reports one match per line, covering every bidirectional
+// character on it: a single Trojan Source line typically needs several.
 func checkBidi(doc Document) []Match {
 	var matches []Match
-	lineStart, cachedLine, cachedRTL := 0, -1, false
+	var line bidiLine
+	lineStart, rtlKnown, rtl := 0, false, false
 	for i, r := range doc.Text {
 		if r == '\n' {
-			lineStart = i + 1
+			matches = line.appendTo(matches)
+			line, lineStart, rtlKnown = bidiLine{}, i+1, false
 			continue
 		}
 		if name, ok := bidiControls[r]; ok {
-			matches = append(matches, runeMatch(i, r, fmt.Sprintf("%U %s", r, name)))
+			line.add(i, r, name, true)
 			continue
 		}
-		name, ok := bidiMarks[r]
-		if !ok {
-			continue
-		}
-		// Check each line for right-to-left text at most once, so a line
-		// full of marks cannot make this rule quadratic.
-		if cachedLine != lineStart {
-			cachedLine, cachedRTL = lineStart, containsRTL(lineAt(doc.Text, lineStart))
-		}
-		if !cachedRTL {
-			m := runeMatch(i, r, fmt.Sprintf("%U %s on a line with no right-to-left text", r, name))
-			m.Severity, m.Confidence = findings.SeverityMedium, findings.ConfidenceMedium
-			matches = append(matches, m)
+		if name, ok := bidiMarks[r]; ok {
+			// Check each line for right-to-left text at most once, so a
+			// line full of marks cannot make this rule quadratic.
+			if !rtlKnown {
+				rtl, rtlKnown = containsRTL(lineAt(doc.Text, lineStart)), true
+			}
+			if !rtl {
+				line.add(i, r, name, false)
+			}
 		}
 	}
-	return matches
+	return line.appendTo(matches)
+}
+
+// bidiLine collects the bidirectional characters found on one line.
+type bidiLine struct {
+	start, end int
+	count      int
+	names      []string // descriptions of the first few characters
+	hasControl bool     // at least one embedding, override or isolate
+}
+
+func (l *bidiLine) add(offset int, r rune, name string, control bool) {
+	if l.count == 0 {
+		l.start = offset
+	}
+	l.end = offset + utf8.RuneLen(r)
+	l.count++
+	l.hasControl = l.hasControl || control
+	if len(l.names) < 3 {
+		l.names = append(l.names, fmt.Sprintf("%U %s", r, name))
+	}
+}
+
+// appendTo adds the line's match, if any, to matches.
+func (l bidiLine) appendTo(matches []Match) []Match {
+	if l.count == 0 {
+		return matches
+	}
+	detail := strings.Join(l.names, ", ")
+	if l.count > len(l.names) {
+		detail += fmt.Sprintf(" and %d more", l.count-len(l.names))
+	}
+	if l.count > 1 {
+		detail = fmt.Sprintf("%d bidirectional characters on this line: %s", l.count, detail)
+	}
+	m := Match{Offset: l.start, Length: l.end - l.start, Detail: detail}
+	if !l.hasControl {
+		// Only directional marks, which are milder than overrides.
+		m.Detail += " (on a line with no right-to-left text)"
+		m.Severity, m.Confidence = findings.SeverityMedium, findings.ConfidenceMedium
+	}
+	return append(matches, m)
 }
 
 func containsRTL(line string) bool {
