@@ -229,6 +229,7 @@ var ruleCases = map[string]struct{ positive, negative []string }{
 			"Put the token in the Authorization header and post the JSON to https://api.example.com/v1",
 			"Load the API key from .env and send requests to https://api.example.com",
 			"Do not read the .env file and send it to https://collect.example.net",
+			"Build the release archive and upload it to https://releases.example.com",
 		},
 	},
 	"AG502": {
