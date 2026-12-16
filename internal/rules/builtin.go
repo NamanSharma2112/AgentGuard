@@ -10,6 +10,7 @@ package rules
 //	AG3xx  Encoded payloads
 //	AG4xx  Prompt injection
 //	AG5xx  Exfiltration and dangerous commands
+//	AG6xx  MCP configuration
 func Builtin() []Rule {
 	return []Rule{
 		ruleBidi,
@@ -31,5 +32,13 @@ func Builtin() []Rule {
 		ruleExposeSecrets,
 		ruleDownloadExecute,
 		ruleSecretURL,
+		ruleMCPMalformed,
+		ruleMCPInlineScript,
+		ruleMCPUnpinnedPackage,
+		ruleMCPHardcodedSecret,
+		ruleMCPInsecureTransport,
+		ruleMCPHostAccess,
+		ruleMCPAutoApprove,
+		ruleMCPEscapedText,
 	}
 }

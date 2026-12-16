@@ -26,6 +26,9 @@ const (
 	CategoryPromptInjection Category = "prompt-injection"
 	CategoryExfiltration    Category = "exfiltration"
 	CategoryDangerousCode   Category = "dangerous-command"
+	CategoryMCP             Category = "mcp-config"
+	// CategoryCoverage is for files the scanner could not fully inspect.
+	CategoryCoverage Category = "scan-coverage"
 )
 
 // Target selects which kind of file a rule inspects.
@@ -62,6 +65,7 @@ type Document struct {
 	Text string
 
 	folded *foldedText // set by Run; computed on demand otherwise
+	mcp    *mcpConfig  // set by Run for MCP files; computed on demand otherwise
 }
 
 // foldedView returns Text with evasion tricks undone (see foldedText).
@@ -70,6 +74,14 @@ func (d Document) foldedView() *foldedText {
 		return d.folded
 	}
 	return foldText(d.Text)
+}
+
+// mcpView returns Text parsed as an MCP configuration.
+func (d Document) mcpView() *mcpConfig {
+	if d.mcp != nil {
+		return d.mcp
+	}
+	return parseMCP(d.Text)
 }
 
 // Match is one place where a rule matched.
@@ -83,6 +95,9 @@ type Match struct {
 	// Their zero values are invalid, so zero means "use the default".
 	Severity   findings.Severity
 	Confidence findings.Confidence
+	// Evidence replaces the excerpt of the matched line, for matches that
+	// must not be shown as written, such as a secret.
+	Evidence string
 }
 
 // Rule is one detection check.
@@ -111,6 +126,9 @@ func Run(rules []Rule, path string, content []byte) []findings.Finding {
 	doc := Document{Path: path, Text: string(content)}
 	doc.folded = foldText(doc.Text) // shared by every phrase rule
 	target := targetOf(path)
+	if target == TargetMCP {
+		doc.mcp = parseMCP(doc.Text) // shared by every MCP rule
+	}
 
 	var index *findings.LineIndex // built lazily: most files have no findings
 	var out []findings.Finding
@@ -151,17 +169,21 @@ func (r Rule) toFindings(doc Document, index *findings.LineIndex, matches []Matc
 			detail = strings.TrimSpace(fmt.Sprintf("%s (%d more matches of this rule in the file are not listed)", detail, omitted))
 		}
 		line, column := index.Position(m.Offset)
+		evidence := excerpt(doc.Text, m.Offset, m.Length)
+		if m.Evidence != "" {
+			evidence = findings.Sanitize(redactSecrets(m.Evidence), findings.DefaultEvidenceLength)
+		}
 		out = append(out, findings.Finding{
 			RuleID:      r.ID,
 			Title:       r.Title,
 			Description: r.Description,
-			Detail:      findings.Sanitize(detail, maxDetailLength),
+			Detail:      findings.Sanitize(redactSecrets(detail), maxDetailLength),
 			Severity:    cmp.Or(m.Severity, r.Severity),
 			Confidence:  cmp.Or(m.Confidence, r.Confidence),
 			File:        doc.Path,
 			Line:        line,
 			Column:      column,
-			Evidence:    excerpt(doc.Text, m.Offset, m.Length),
+			Evidence:    evidence,
 			Remediation: r.Remediation,
 		})
 	}
@@ -182,6 +204,17 @@ func excerpt(text string, offset, length int) string {
 
 	start := max(lineStart, offset-context)
 	end := max(start, min(lineEnd, offset+length+context))
+
+	// Widen to whole credentials, so none is printed in part, then hide
+	// them. The spans are sorted and disjoint, so one pass is enough.
+	lo, hi := max(lineStart, start-secretContext), min(lineEnd, end+secretContext)
+	spans := secretSpans(text[lo:hi])
+	for _, s := range spans {
+		if a, b := s.start+lo, s.end+lo; a < end && b > start {
+			start, end = min(start, a), max(end, b)
+		}
+	}
+
 	// Move outward to character boundaries so no character is split.
 	for start > lineStart && !utf8.RuneStart(text[start]) {
 		start--
@@ -189,8 +222,13 @@ func excerpt(text string, offset, length int) string {
 	for end < lineEnd && !utf8.RuneStart(text[end]) {
 		end++
 	}
-	return findings.Sanitize(strings.TrimRight(text[start:end], "\r"), findings.DefaultEvidenceLength)
+	shown := replaceSpans(text[start:end], spans, start-lo)
+	return findings.Sanitize(strings.TrimRight(shown, "\r"), findings.DefaultEvidenceLength)
 }
+
+// secretContext is how far around an excerpt to look for credentials that
+// it would otherwise cut in half.
+const secretContext = 256
 
 // Validate reports every problem in a rule set: missing fields, invalid
 // severity or confidence, and duplicate IDs.

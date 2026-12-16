@@ -211,8 +211,11 @@ func looksLikeText(b []byte) bool {
 }
 
 // preview shortens decoded text for a finding's detail.
+// Credentials are hidden before cutting, so a token that crosses the cut
+// is still recognized whole and is not shown in part.
 func preview(text string) string {
 	const limit = 80
+	text = redactSecrets(text[:min(len(text), limit+secretContext)])
 	if len(text) <= limit {
 		return text
 	}

@@ -65,17 +65,32 @@ func hasAdjacentDirs(dirs []string, parent, child string) bool {
 	return false
 }
 
-// DiscoverFiles returns the paths of agent files under root, relative to root
-// and sorted. It never follows symbolic links inside the tree and skips
-// .git, node_modules and vendor directories. It returns nil when nothing
-// matches and nil with an error if any part of the tree cannot be read.
-func DiscoverFiles(root string) ([]string, error) {
+// Result is what discovery found under a root.
+type Result struct {
+	// Root is the scan root with symbolic links resolved. Open files
+	// relative to it, so reading looks at the same directory as the walk.
+	Root string
+	// Files are agent files, relative to Root and sorted.
+	Files []string
+	// Links are symbolic links where agent files or folders are expected,
+	// relative to Root and sorted. They are never followed, so their
+	// targets are not scanned; an agent following them would still load
+	// whatever they point to.
+	Links []string
+}
+
+// Discover walks root and returns the agent files and the symbolic links
+// it found. It never follows symbolic links inside the tree and skips
+// .git, node_modules and vendor directories. It returns an error if any
+// part of the tree cannot be read, so an unreadable directory never looks
+// like a clean one.
+func Discover(root string) (*Result, error) {
 	resolved, err := resolveRoot(root)
 	if err != nil {
 		return nil, err
 	}
 
-	var files []string
+	result := &Result{Root: resolved}
 	err = filepath.WalkDir(resolved, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			// Fail closed: an unreadable directory must not look like a clean one.
@@ -87,17 +102,21 @@ func DiscoverFiles(root string) ([]string, error) {
 			}
 			return nil
 		}
-		if !d.Type().IsRegular() {
-			// Symlinks, sockets, devices and pipes are never followed or reported.
-			return nil
+		if !d.Type().IsRegular() && d.Type()&fs.ModeSymlink == 0 {
+			return nil // sockets, devices and pipes are never agent files
 		}
 
 		rel, err := filepath.Rel(resolved, path)
 		if err != nil {
 			return err
 		}
-		if isAgentFile(rel) {
-			files = append(files, rel)
+		switch {
+		case d.Type()&fs.ModeSymlink != 0:
+			if isAgentLink(rel) {
+				result.Links = append(result.Links, rel)
+			}
+		case isAgentFile(rel):
+			result.Files = append(result.Files, rel)
 		}
 		return nil
 	})
@@ -105,8 +124,25 @@ func DiscoverFiles(root string) ([]string, error) {
 		return nil, fmt.Errorf("walk %q: %w", root, err)
 	}
 
-	sortPaths(files)
-	return files, nil
+	sortPaths(result.Files)
+	sortPaths(result.Links)
+	return result, nil
+}
+
+// isAgentLink reports whether a symbolic link sits where agents look for
+// instructions: it has an agent file's name, or it is in (or is) a
+// .claude or .cursor folder, or it is the .github folder.
+func isAgentLink(path string) bool {
+	if isAgentFile(path) {
+		return true
+	}
+	segments := strings.Split(strings.ToLower(filepath.ToSlash(path)), "/")
+	for _, s := range segments {
+		if s == ".claude" || s == ".cursor" {
+			return true
+		}
+	}
+	return segments[len(segments)-1] == ".github"
 }
 
 // sortPaths sorts paths in place. It compares slash-separated forms so the

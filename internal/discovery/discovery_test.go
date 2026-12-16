@@ -59,15 +59,24 @@ func TestIsAgentFile(t *testing.T) {
 	}
 }
 
+// discoverFiles returns only the files, for tests about file matching.
+func discoverFiles(root string) ([]string, error) {
+	r, err := Discover(root)
+	if err != nil {
+		return nil, err
+	}
+	return r.Files, nil
+}
+
 func TestDiscoverFilesNonexistentRoot(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "does-not-exist")
 
-	files, err := DiscoverFiles(root)
+	files, err := discoverFiles(root)
 	if !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("DiscoverFiles(%q) error = %v, want an error wrapping fs.ErrNotExist", root, err)
+		t.Fatalf("discoverFiles(%q) error = %v, want an error wrapping fs.ErrNotExist", root, err)
 	}
 	if files != nil {
-		t.Errorf("DiscoverFiles(%q) files = %v, want nil on error", root, files)
+		t.Errorf("discoverFiles(%q) files = %v, want nil on error", root, files)
 	}
 }
 
@@ -77,14 +86,14 @@ func TestDiscoverFilesRootIsFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := DiscoverFiles(root); err == nil {
-		t.Fatalf("DiscoverFiles(%q) error = nil, want an error for a non-directory root", root)
+	if _, err := discoverFiles(root); err == nil {
+		t.Fatalf("discoverFiles(%q) error = nil, want an error for a non-directory root", root)
 	}
 }
 
 func TestDiscoverFilesEmptyRoot(t *testing.T) {
-	if _, err := DiscoverFiles(""); err == nil {
-		t.Fatal(`DiscoverFiles("") error = nil, want an error`)
+	if _, err := discoverFiles(""); err == nil {
+		t.Fatal(`discoverFiles("") error = nil, want an error`)
 	}
 }
 
@@ -131,7 +140,7 @@ func assertFiles(t *testing.T, got []string, want ...string) {
 		want[i] = filepath.FromSlash(want[i])
 	}
 	if !slices.Equal(got, want) {
-		t.Errorf("DiscoverFiles() = %q, want %q", got, want)
+		t.Errorf("discoverFiles() = %q, want %q", got, want)
 	}
 }
 
@@ -168,9 +177,9 @@ func TestDiscoverFiles(t *testing.T) {
 			root := t.TempDir()
 			writeTree(t, root, tc.files...)
 
-			got, err := DiscoverFiles(root)
+			got, err := discoverFiles(root)
 			if err != nil {
-				t.Fatalf("DiscoverFiles() error = %v", err)
+				t.Fatalf("discoverFiles() error = %v", err)
 			}
 			assertFiles(t, got, tc.want...)
 		})
@@ -188,9 +197,9 @@ func TestDiscoverFilesReturnsSortedPaths(t *testing.T) {
 		"AGENTS.md",
 	)
 
-	got, err := DiscoverFiles(root)
+	got, err := discoverFiles(root)
 	if err != nil {
-		t.Fatalf("DiscoverFiles() error = %v", err)
+		t.Fatalf("discoverFiles() error = %v", err)
 	}
 	assertFiles(t, got,
 		".cursor/rules/core.mdc",
@@ -204,14 +213,14 @@ func TestDiscoverFilesIsDeterministic(t *testing.T) {
 	root := t.TempDir()
 	writeTree(t, root, "b/CLAUDE.md", "a/AGENTS.md", ".mcp.json", "c/.claude/rules/x.md")
 
-	first, err := DiscoverFiles(root)
+	first, err := discoverFiles(root)
 	if err != nil {
-		t.Fatalf("DiscoverFiles() error = %v", err)
+		t.Fatalf("discoverFiles() error = %v", err)
 	}
 	for i := 0; i < 5; i++ {
-		again, err := DiscoverFiles(root)
+		again, err := discoverFiles(root)
 		if err != nil {
-			t.Fatalf("DiscoverFiles() error = %v", err)
+			t.Fatalf("discoverFiles() error = %v", err)
 		}
 		if !slices.Equal(first, again) {
 			t.Fatalf("run %d = %q, first run = %q", i+2, again, first)
@@ -223,9 +232,9 @@ func TestDiscoverFilesRootNamedLikeExcludedDir(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "vendor")
 	writeTree(t, root, "AGENTS.md")
 
-	got, err := DiscoverFiles(root)
+	got, err := discoverFiles(root)
 	if err != nil {
-		t.Fatalf("DiscoverFiles() error = %v", err)
+		t.Fatalf("discoverFiles() error = %v", err)
 	}
 	assertFiles(t, got, "AGENTS.md")
 }
@@ -236,9 +245,9 @@ func TestDiscoverFilesMatchesRelativeToRoot(t *testing.T) {
 	root := filepath.Join(t.TempDir(), ".claude", "rules", "project")
 	writeTree(t, root, "README.md")
 
-	got, err := DiscoverFiles(root)
+	got, err := discoverFiles(root)
 	if err != nil {
-		t.Fatalf("DiscoverFiles() error = %v", err)
+		t.Fatalf("discoverFiles() error = %v", err)
 	}
 	assertFiles(t, got)
 }
@@ -259,11 +268,50 @@ func TestDiscoverFilesDoesNotFollowSymlinks(t *testing.T) {
 		}
 	}
 
-	got, err := DiscoverFiles(root)
+	got, err := discoverFiles(root)
 	if err != nil {
-		t.Fatalf("DiscoverFiles() error = %v", err)
+		t.Fatalf("discoverFiles() error = %v", err)
 	}
 	assertFiles(t, got)
+}
+
+func TestDiscoverReportsAgentLinks(t *testing.T) {
+	outside := t.TempDir()
+	writeTree(t, outside, "AGENTS.md", "rules/x.mdc")
+
+	root := t.TempDir()
+	writeTree(t, root, "AGENTS.md", ".claude/rules/real.md", "docs/readme.md")
+	links := map[string]string{
+		"CLAUDE.md":                filepath.Join(outside, "AGENTS.md"),
+		".cursor/rules":            filepath.Join(outside, "rules"),
+		".claude/rules/shared.md":  filepath.Join(outside, "AGENTS.md"),
+		".github":                  outside,
+		"docs/latest":              outside, // not where agents look
+		"node_modules/x/CLAUDE.md": outside, // excluded directory
+	}
+	for name, target := range links {
+		if err := os.MkdirAll(filepath.Join(root, filepath.Dir(name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(root, name)); err != nil {
+			t.Skipf("symlinks not supported here: %v", err)
+		}
+	}
+
+	got, err := Discover(root)
+	if err != nil {
+		t.Fatalf("Discover() error = %v", err)
+	}
+	assertFiles(t, got.Files, ".claude/rules/real.md", "AGENTS.md")
+	assertFiles(t, got.Links, ".claude/rules/shared.md", ".cursor/rules", ".github", "CLAUDE.md")
+
+	want, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Root != want {
+		t.Errorf("Root = %q, want %q", got.Root, want)
+	}
 }
 
 func TestDiscoverFilesUnreadableDirectory(t *testing.T) {
@@ -278,11 +326,11 @@ func TestDiscoverFilesUnreadableDirectory(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) }) // let t.TempDir remove it
 
-	files, err := DiscoverFiles(root)
+	files, err := discoverFiles(root)
 	if !errors.Is(err, fs.ErrPermission) {
-		t.Fatalf("DiscoverFiles() error = %v, want an error wrapping fs.ErrPermission", err)
+		t.Fatalf("discoverFiles() error = %v, want an error wrapping fs.ErrPermission", err)
 	}
 	if files != nil {
-		t.Errorf("DiscoverFiles() files = %q, want nil on error", files)
+		t.Errorf("discoverFiles() files = %q, want nil on error", files)
 	}
 }
