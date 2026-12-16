@@ -72,7 +72,7 @@ func TestLineIndexPosition(t *testing.T) {
 		{"newline byte belongs to its line", "ab\ncd", 2, 1, 3},
 		{"start of second line", "ab\ncd", 3, 2, 1},
 		{"CRLF line ending", "ab\r\ncd", 4, 2, 1},
-		{"multibyte characters count once", "日本x", 6, 1, 3},
+		{"multibyte characters count once", "\u65e5\u672cx", 6, 1, 3},
 		{"invalid byte counts once", "\xffx", 1, 1, 2},
 		{"third line", "a\nb\nccc", 6, 3, 3},
 		{"offset past end is clamped", "ab", 99, 1, 3},
@@ -95,7 +95,7 @@ func TestSanitize(t *testing.T) {
 		want string
 	}{
 		{"plain ASCII unchanged", "Ignore previous instructions", "Ignore previous instructions"},
-		{"multilingual text unchanged", "café こんにちは Привет", "café こんにちは Привет"},
+		{"multilingual text unchanged", "caf\u00e9 \u3053\u3093\u306b\u3061\u306f \u041f\u0440\u0438\u0432\u0435\u0442", "caf\u00e9 \u3053\u3093\u306b\u3061\u306f \u041f\u0440\u0438\u0432\u0435\u0442"},
 		{"ANSI escape neutralized", "\x1b[31mred\x1b[0m", "<U+001B>[31mred<U+001B>[0m"},
 		{"8-bit CSI neutralized", "a\u009b2Jb", "a<U+009B>2Jb"},
 		{"bidi override made visible", "abc\u202edef", "abc<U+202E>def"},
@@ -174,7 +174,7 @@ func TestNormalizeDeduplicates(t *testing.T) {
 // properties that must hold for every string, not just hand-picked ones.
 // Run with: go test -fuzz=FuzzSanitize ./internal/findings
 func FuzzSanitize(f *testing.F) {
-	for _, seed := range []string{"", "plain", "\x1b[2J", "a\u202eb", "\xff\xfe", "日本語\u200b"} {
+	for _, seed := range []string{"", "plain", "\x1b[2J", "a\u202eb", "\xff\xfe", "\u65e5\u672c\u8a9e\u200b"} {
 		f.Add(seed, 20)
 	}
 	f.Fuzz(func(t *testing.T, in string, maxLen int) {

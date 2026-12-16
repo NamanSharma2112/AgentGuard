@@ -7,6 +7,9 @@ package rules
 //
 //	AG1xx  Unicode and invisible characters
 //	AG2xx  Hidden content
+//	AG3xx  Encoded payloads
+//	AG4xx  Prompt injection
+//	AG5xx  Exfiltration and dangerous commands
 func Builtin() []Rule {
 	return []Rule{
 		ruleBidi,
@@ -18,5 +21,15 @@ func Builtin() []Rule {
 		ruleHiddenComment,
 		ruleUnterminatedComment,
 		ruleHiddenElement,
+		ruleBase64Payload,
+		ruleHexPayload,
+		ruleInstructionOverride,
+		ruleConcealment,
+		ruleRevealPrompt,
+		ruleBypassControls,
+		ruleSendSecrets,
+		ruleExposeSecrets,
+		ruleDownloadExecute,
+		ruleSecretURL,
 	}
 }

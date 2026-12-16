@@ -37,7 +37,7 @@ func newReader(t *testing.T, maxSize int64, files map[string]string) (*Reader, s
 func TestReadPreservesExactBytes(t *testing.T) {
 	// BOM, CRLF, tab, multilingual text and an invisible character must all
 	// survive untouched so later line/column positions are accurate.
-	content := "\ufeffLine one\r\n\tこんにちは\u200b\r\n"
+	content := "\ufeffLine one\r\n\t\u3053\u3093\u306b\u3061\u306f\u200b\r\n"
 	r, _ := newReader(t, DefaultMaxFileSize, map[string]string{"AGENTS.md": content})
 
 	f, err := r.Read("AGENTS.md")

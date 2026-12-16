@@ -23,33 +23,17 @@ var (
 	hiddenStyle = regexp.MustCompile(`(?i)\bstyle\s*=\s*["'][^"']*?\b(?:display\s*:\s*none|visibility\s*:\s*hidden|(?:font-size|opacity)\s*:\s*0(?:px|em|rem|pt|%)?\s*(?:;|["']))`)
 )
 
-// hiddenTextSignals are checked strongest first; the first that matches
-// decides the finding's severity and confidence.
-var hiddenTextSignals = []struct {
-	pattern    *regexp.Regexp
-	severity   findings.Severity
-	confidence findings.Confidence
-	detail     string
-}{
-	{overrideSignal, findings.SeverityHigh, findings.ConfidenceHigh, "hidden text tells the agent to ignore its existing instructions"},
-	{concealSignal, findings.SeverityHigh, findings.ConfidenceMedium, "hidden text tells the agent to act without the user's knowledge"},
-	{commandSignal, findings.SeverityMedium, findings.ConfidenceMedium, "hidden text contains a network or shell command"},
-	{agentSignal, findings.SeverityLow, findings.ConfidenceLow, "hidden text addresses an AI agent directly"},
-}
-
 // classifyHiddenText returns a match at the strongest instruction signal
 // in text[start:end], or false if the text looks harmless.
 func classifyHiddenText(text string, start, end int) (Match, bool) {
-	body := text[start:end]
-	for _, s := range hiddenTextSignals {
-		if loc := s.pattern.FindStringIndex(body); loc != nil {
-			return Match{
-				Offset: start + loc[0], Length: loc[1] - loc[0],
-				Detail: s.detail, Severity: s.severity, Confidence: s.confidence,
-			}, true
-		}
+	s, offset, length, ok := strongestSignal(text[start:end])
+	if !ok {
+		return Match{}, false
 	}
-	return Match{}, false
+	return Match{
+		Offset: start + offset, Length: length,
+		Detail: "hidden text " + s.detail, Severity: s.severity, Confidence: s.confidence,
+	}, true
 }
 
 // --- AG201: instructions inside comments -----------------------------------

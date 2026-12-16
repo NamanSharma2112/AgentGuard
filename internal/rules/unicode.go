@@ -322,7 +322,6 @@ var ruleInvisibleFiller = Rule{
 
 func checkInvisibleFiller(doc Document) []Match {
 	var matches []Match
-	isFiller := func(r rune) bool { _, ok := fillerNames[r]; return ok }
 	forEachRun(doc.Text, isFiller, func(start, end int, run []rune) {
 		if len(run) == 1 && run[0] == 0x2800 && betweenBraille(doc.Text, start, end) {
 			return // a blank cell inside Braille text

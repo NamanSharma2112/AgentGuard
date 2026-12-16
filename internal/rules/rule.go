@@ -20,8 +20,12 @@ import (
 type Category string
 
 const (
-	CategoryUnicode       Category = "unicode"
-	CategoryHiddenContent Category = "hidden-content"
+	CategoryUnicode         Category = "unicode"
+	CategoryHiddenContent   Category = "hidden-content"
+	CategoryEncodedPayload  Category = "encoded-payload"
+	CategoryPromptInjection Category = "prompt-injection"
+	CategoryExfiltration    Category = "exfiltration"
+	CategoryDangerousCode   Category = "dangerous-command"
 )
 
 // Target selects which kind of file a rule inspects.
@@ -56,6 +60,16 @@ type Document struct {
 	// Text is the file's exact content. Go strings may hold any bytes, so
 	// invalid UTF-8 is preserved; offsets into Text are byte offsets.
 	Text string
+
+	folded *foldedText // set by Run; computed on demand otherwise
+}
+
+// foldedView returns Text with evasion tricks undone (see foldedText).
+func (d Document) foldedView() *foldedText {
+	if d.folded != nil {
+		return d.folded
+	}
+	return foldText(d.Text)
 }
 
 // Match is one place where a rule matched.
@@ -95,6 +109,7 @@ const maxDetailLength = 200
 // returns the findings in canonical order.
 func Run(rules []Rule, path string, content []byte) []findings.Finding {
 	doc := Document{Path: path, Text: string(content)}
+	doc.folded = foldText(doc.Text) // shared by every phrase rule
 	target := targetOf(path)
 
 	var index *findings.LineIndex // built lazily: most files have no findings
