@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -64,8 +65,10 @@ func hasAdjacentDirs(dirs []string, parent, child string) bool {
 	return false
 }
 
-// DiscoverFiles returns the paths of agent files under root, relative to root.
-// It never follows symbolic links inside the tree. On error it returns nil.
+// DiscoverFiles returns the paths of agent files under root, relative to root
+// and sorted. It never follows symbolic links inside the tree and skips
+// .git, node_modules and vendor directories. It returns nil when nothing
+// matches and nil with an error if any part of the tree cannot be read.
 func DiscoverFiles(root string) ([]string, error) {
 	resolved, err := resolveRoot(root)
 	if err != nil {
@@ -101,7 +104,18 @@ func DiscoverFiles(root string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("walk %q: %w", root, err)
 	}
+
+	sortPaths(files)
 	return files, nil
+}
+
+// sortPaths sorts paths in place. It compares slash-separated forms so the
+// order is the same on every OS: Windows' '\' sorts after letters and
+// digits, while '/' sorts before them.
+func sortPaths(paths []string) {
+	sort.Slice(paths, func(i, j int) bool {
+		return filepath.ToSlash(paths[i]) < filepath.ToSlash(paths[j])
+	})
 }
 
 // resolveRoot checks that root names an existing directory and returns it

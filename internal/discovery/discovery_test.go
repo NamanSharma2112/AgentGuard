@@ -175,6 +175,48 @@ func TestDiscoverFiles(t *testing.T) {
 	}
 }
 
+// WalkDir visits "core" before "core.mdc" (lexical order within a directory),
+// but as full paths ".cursor/rules/core.mdc" sorts first because '.' < '/'.
+func TestDiscoverFilesReturnsSortedPaths(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root,
+		".cursor/rules/core/x.mdc",
+		".cursor/rules/core.mdc",
+		"z/AGENTS.md",
+		"AGENTS.md",
+	)
+
+	got, err := DiscoverFiles(root)
+	if err != nil {
+		t.Fatalf("DiscoverFiles() error = %v", err)
+	}
+	assertFiles(t, got,
+		".cursor/rules/core.mdc",
+		".cursor/rules/core/x.mdc",
+		"AGENTS.md",
+		"z/AGENTS.md",
+	)
+}
+
+func TestDiscoverFilesIsDeterministic(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, "b/CLAUDE.md", "a/AGENTS.md", ".mcp.json", "c/.claude/rules/x.md")
+
+	first, err := DiscoverFiles(root)
+	if err != nil {
+		t.Fatalf("DiscoverFiles() error = %v", err)
+	}
+	for i := 0; i < 5; i++ {
+		again, err := DiscoverFiles(root)
+		if err != nil {
+			t.Fatalf("DiscoverFiles() error = %v", err)
+		}
+		if !slices.Equal(first, again) {
+			t.Fatalf("run %d = %q, first run = %q", i+2, again, first)
+		}
+	}
+}
+
 func TestDiscoverFilesRootNamedLikeExcludedDir(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "vendor")
 	writeTree(t, root, "AGENTS.md")
