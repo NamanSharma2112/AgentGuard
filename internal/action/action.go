@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/NamanSharma2112/AgentGuard/internal/cli"
@@ -46,24 +47,102 @@ type Outcome struct {
 	Report  reporter.Report
 	// Warnings are problems that did not stop the scan.
 	Warnings []string
-	Status   int
+	// Err is the error that stopped the run, if any.
+	Err    error
+	Status int
 }
 
 // Run runs the Action with the environment env and returns the exit
-// status. The terminal report goes to stdout, problems to stderr.
+// status.
+//
+// Everything goes to stdout. A runner reads workflow commands from both
+// stdout and stderr, and does not keep the order between the two, so
+// untrusted text on stderr could arrive outside the stop-commands block
+// meant to contain it. stderr is used only if stdout itself fails.
 func Run(env func(string) string, stdout, stderr io.Writer) int {
-	o := run(context.Background(), env, stderr)
+	token := newToken()
+	fmt.Fprintf(stdout, "::stop-commands::%s\n", token)
+	o := run(context.Background(), env, stdout)
+	if o.Result != nil {
+		if err := reporter.Terminal(stdout, o.Report); err != nil {
+			o.Err, o.Status = fmt.Errorf("write report: %w", err), ExitError
+			fmt.Fprintf(stderr, "agentguard: %s\n", clean(o.Err.Error()))
+		}
+	}
+	fmt.Fprintf(stdout, "::%s::\n", token)
+
+	// Workflow commands, now that the runner processes them again. Every
+	// value is sanitized and escaped by command.
 	for _, w := range o.Warnings {
-		fmt.Fprintf(stderr, "agentguard: warning: %s\n", clean(w))
+		command(stdout, "warning", [][2]string{{"title", "AgentGuard"}}, clean(w))
 	}
-	if o.Result == nil {
-		return o.Status
+	if o.Err != nil {
+		command(stdout, "error", [][2]string{{"title", "AgentGuard could not complete the scan"}},
+			sanitizeKeepNewlines(o.Err.Error(), 600))
 	}
-	if err := reporter.Terminal(stdout, o.Report); err != nil {
-		fmt.Fprintf(stderr, "agentguard: write report: %s\n", clean(err.Error()))
-		return ExitError
+	if o.Result != nil && (o.Inputs == nil || o.Inputs.Annotations) {
+		writeAnnotations(stdout, o.Result.Findings, o.Report.URIPrefix)
+	}
+
+	if p := strings.TrimSpace(env("GITHUB_OUTPUT")); p != "" {
+		if err := writeOutputs(p, outputs(o)); err != nil {
+			command(stdout, "warning", [][2]string{{"title", "AgentGuard"}}, clean(err.Error()))
+		}
+	}
+	if p := strings.TrimSpace(env("GITHUB_STEP_SUMMARY")); p != "" {
+		if err := appendFile(p, summary(o)); err != nil {
+			command(stdout, "warning", [][2]string{{"title", "AgentGuard"}}, clean("write job summary: "+err.Error()))
+		}
 	}
 	return o.Status
+}
+
+// outputs are the step outputs. They hold counts, the scan mode and the
+// SARIF path, never text from the scanned files.
+func outputs(o *Outcome) [][2]string {
+	result := map[int]string{ExitOK: "pass", ExitFindings: "fail"}[o.Status]
+	if result == "" {
+		result = "error"
+	}
+	out := [][2]string{{"result", result}, {"exit-code", strconv.Itoa(o.Status)}}
+	if o.Result == nil {
+		return out
+	}
+	c := map[findings.Severity]int{}
+	for _, f := range o.Result.Findings {
+		c[f.Severity]++
+	}
+	changed, deleted := "", ""
+	if o.Changes != nil {
+		changed, deleted = strconv.Itoa(len(o.Changes.Changed)), strconv.Itoa(len(o.Changes.Deleted))
+	}
+	return append(out,
+		[2]string{"scan-mode", o.Mode},
+		[2]string{"files-discovered", strconv.Itoa(o.Report.FilesDiscovered)},
+		[2]string{"files-scanned", strconv.Itoa(o.Report.FilesScanned)},
+		[2]string{"changed-files", changed},
+		[2]string{"deleted-files", deleted},
+		[2]string{"findings-total", strconv.Itoa(len(o.Result.Findings))},
+		[2]string{"findings-critical", strconv.Itoa(c[findings.SeverityCritical])},
+		[2]string{"findings-high", strconv.Itoa(c[findings.SeverityHigh])},
+		[2]string{"findings-medium", strconv.Itoa(c[findings.SeverityMedium])},
+		[2]string{"findings-low", strconv.Itoa(c[findings.SeverityLow])},
+		[2]string{"findings-info", strconv.Itoa(c[findings.SeverityInfo])},
+		[2]string{"sarif-file", o.Inputs.SARIFFile},
+	)
+}
+
+// appendFile appends text to a file the runner provides.
+func appendFile(path, text string) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o644)
+	if err != nil {
+		return err
+	}
+	_, werr := f.WriteString(text)
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	return werr
 }
 
 // run does the work of Run, except printing the terminal report and the
@@ -72,7 +151,7 @@ func run(ctx context.Context, env getenv, stderr io.Writer) *Outcome {
 	o := &Outcome{}
 	fail := func(status int, err error) *Outcome {
 		printError(stderr, err)
-		o.Status = status
+		o.Err, o.Status = err, status
 		return o
 	}
 

@@ -27,6 +27,7 @@ const (
 	envConfig    = "AGENTGUARD_CONFIG"
 	envSARIFFile = "AGENTGUARD_SARIF_FILE"
 	envBase      = "AGENTGUARD_BASE"
+	envAnnotate  = "AGENTGUARD_ANNOTATIONS"
 )
 
 // Scan modes.
@@ -59,6 +60,8 @@ type Inputs struct {
 	SARIFFile string
 	// Base overrides the base commit taken from the event, or is "".
 	Base string
+	// Annotations says whether findings become workflow annotations.
+	Annotations bool
 }
 
 // getenv reads an environment variable; os.Getenv in production.
@@ -115,6 +118,14 @@ func parseInputs(env getenv) (*Inputs, error) {
 	}
 
 	in.Base = value(env, envBase, "")
+
+	switch a := strings.ToLower(value(env, envAnnotate, "true")); a {
+	case "true":
+		in.Annotations = true
+	case "false":
+	default:
+		errs = append(errs, fmt.Errorf("annotations: invalid value %q: want true or false", a))
+	}
 	return in, errors.Join(errs...)
 }
 
