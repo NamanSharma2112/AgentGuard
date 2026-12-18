@@ -35,7 +35,7 @@ description.
 4. Move the major tag so `@v1` users get the release:
 
    ```bash
-   git tag -fa v1 -m "AgentGuard v1" v1.0.0
+   git tag -fa v1 -m "AgentGuard v1" "v1.0.0^{commit}"
    git push --force origin v1
    ```
 
