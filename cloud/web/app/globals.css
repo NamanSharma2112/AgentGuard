@@ -1,0 +1,61 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/jetbrains-mono";
+
+@theme {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Neutrals: a slightly warm graphite. */
+  --color-canvas: #f7f7f5;
+  --color-surface: #ffffff;
+  --color-ink: #16171a;
+  --color-ink-2: #3f4147;
+  --color-muted: #6b6e76;
+  --color-line: #e4e4e0;
+  --color-line-strong: #cfcfca;
+  --color-shell: #111214;
+  --color-shell-2: #1b1d20;
+  --color-shell-line: #2a2c30;
+  --color-shell-text: #c9cacd;
+
+  /* One accent, used for primary actions and focus. */
+  --color-accent: #1f5f4a;
+  --color-accent-hover: #174a39;
+  --color-accent-soft: #e6f0ec;
+
+  /* Severity scale. */
+  --color-sev-critical: #a3122a;
+  --color-sev-critical-bg: #fbe9ec;
+  --color-sev-high: #b4480f;
+  --color-sev-high-bg: #fdefe5;
+  --color-sev-medium: #8a6200;
+  --color-sev-medium-bg: #fbf3db;
+  --color-sev-low: #23628f;
+  --color-sev-low-bg: #e7f1f8;
+  --color-sev-info: #5b5e66;
+  --color-sev-info-bg: #efefed;
+
+  --color-ok: #1f7a4d;
+  --color-ok-bg: #e5f4ec;
+  --color-warn: #8a6200;
+  --color-warn-bg: #fbf3db;
+  --color-bad: #a3122a;
+  --color-bad-bg: #fbe9ec;
+}
+
+@layer base {
+  html {
+    font-feature-settings: "cv11", "ss01";
+  }
+  body {
+    @apply bg-canvas text-ink antialiased;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+}

@@ -1,0 +1,662 @@
+openapi: 3.1.0
+info:
+  title: AgentGuard Cloud API
+  version: 1.0.0
+  description: |
+    The API behind the AgentGuard Cloud dashboard. Browsers authenticate with
+    the HttpOnly `ag_session` cookie set by GitHub sign-in. Every request that
+    changes state (POST, PUT, PATCH, DELETE) must also send the `X-CSRF-Token`
+    header returned by `GET /api/v1/auth/session`, and must come from the
+    dashboard's own origin.
+
+    Organization routes take the organization's slug as `{org}`. A caller who
+    is not a member gets 404 (the organization's existence is not revealed);
+    a member whose role lacks the permission gets 403. Plan limits and
+    features that the plan does not include return 402.
+
+    Errors always have the shape `{"error": {"code", "message", "details"}}`.
+    List endpoints take `limit` (1-100, default 25) and `offset` and return
+    `{"items", "total", "limit", "offset"}`.
+servers:
+  - url: http://localhost:8080
+    description: Local development
+security:
+  - session: []
+tags:
+  - name: Public
+  - name: Auth
+  - name: Organizations
+  - name: Team
+  - name: GitHub
+  - name: Repositories
+  - name: Scans
+  - name: Findings
+  - name: Policies
+  - name: Audit
+  - name: Notifications
+  - name: Billing
+  - name: Webhooks
+
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: ag_session
+    csrf:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+  parameters:
+    org: { name: org, in: path, required: true, schema: { type: string, pattern: "^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$" }, description: Organization slug }
+    id: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    user: { name: user, in: path, required: true, schema: { type: string, format: uuid } }
+    limit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+    offset: { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+  responses:
+    Error:
+      description: Error
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    NoContent:
+      description: Done
+      content: { application/json: { schema: { type: object, properties: { ok: { type: boolean } } } } }
+    Redirect:
+      description: Redirect (302/303) to the dashboard or to GitHub
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, examples: [not_found, forbidden, validation_failed, plan_limit, plan_feature, csrf_failed, rate_limited, github_not_configured, billing_not_configured] }
+            message: { type: string }
+            details: { type: object, additionalProperties: true }
+    Severity: { type: string, enum: [critical, high, medium, low, info] }
+    Confidence: { type: string, enum: [high, medium, low] }
+    Role: { type: string, enum: [owner, admin, member, viewer] }
+    ScanStatus: { type: string, enum: [queued, running, completed, failed, cancelled] }
+    FindingStatus: { type: string, enum: [open, resolved, dismissed, accepted_risk] }
+    Page:
+      type: object
+      required: [items, total, limit, offset]
+      properties:
+        items: { type: array, items: {} }
+        total: { type: integer }
+        limit: { type: integer }
+        offset: { type: integer }
+    Meta:
+      type: object
+      properties:
+        environment: { type: string, enum: [development, test, production] }
+        github_configured: { type: boolean }
+        github_app_slug: { type: string }
+        dev_login: { type: boolean }
+        billing_provider: { type: string }
+        billing_live: { type: boolean }
+        email_provider: { type: string }
+        scanner_version: { type: string }
+    User:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        github_user_id: { type: integer }
+        login: { type: string }
+        name: { type: string }
+        avatar_url: { type: string }
+    Organization:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        slug: { type: string }
+        created_at: { type: string, format: date-time }
+        role: { $ref: "#/components/schemas/Role" }
+    Invitation:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        org_id: { type: string, format: uuid }
+        org_name: { type: string }
+        org_slug: { type: string }
+        github_login: { type: string }
+        role: { $ref: "#/components/schemas/Role" }
+        status: { type: string, enum: [pending, accepted, declined, revoked] }
+        expires_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+    Session:
+      type: object
+      properties:
+        user: { $ref: "#/components/schemas/User" }
+        csrf_token: { type: string }
+        expires_at: { type: string, format: date-time }
+        organizations: { type: array, items: { $ref: "#/components/schemas/Organization" } }
+        invitations: { type: array, items: { $ref: "#/components/schemas/Invitation" } }
+        github_token_valid: { type: boolean }
+    Plan:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        description: { type: string }
+        price_cents: { type: integer }
+        currency: { type: string }
+        billing_interval: { type: string }
+        limits:
+          type: object
+          properties:
+            max_repositories: { type: integer }
+            max_scans_per_month: { type: integer }
+            max_members: { type: integer }
+            history_days: { type: integer }
+        features: { type: object, additionalProperties: { type: boolean } }
+    Subscription:
+      type: object
+      properties:
+        plan_id: { type: string }
+        status: { type: string, enum: [active, trialing, past_due, canceled] }
+        provider: { type: string }
+        current_period_start: { type: [string, "null"], format: date-time }
+        current_period_end: { type: [string, "null"], format: date-time }
+        cancel_at_period_end: { type: boolean }
+    OrgDetail:
+      type: object
+      properties:
+        organization: { $ref: "#/components/schemas/Organization" }
+        role: { $ref: "#/components/schemas/Role" }
+        permissions: { type: array, items: { type: string } }
+        plan: { $ref: "#/components/schemas/Plan" }
+        subscription: { $ref: "#/components/schemas/Subscription" }
+    Counts:
+      type: object
+      properties:
+        critical: { type: integer }
+        high: { type: integer }
+        medium: { type: integer }
+        low: { type: integer }
+        info: { type: integer }
+    Installation:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        installation_id: { type: integer }
+        account_login: { type: string }
+        account_type: { type: string }
+        repository_selection: { type: string }
+        suspended_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        repository_count: { type: integer }
+    Repository:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        github_repo_id: { type: integer }
+        name: { type: string }
+        full_name: { type: string }
+        default_branch: { type: string }
+        private: { type: boolean }
+        monitoring_enabled: { type: boolean }
+        removed_at: { type: string, format: date-time }
+        last_scan_status: { oneOf: [{ $ref: "#/components/schemas/ScanStatus" }, { type: "null" }] }
+        last_scan_at: { type: [string, "null"], format: date-time }
+        last_successful_scan_at: { type: [string, "null"], format: date-time }
+        open_findings: { type: integer }
+        open_critical: { type: integer }
+        open_high: { type: integer }
+    Scan:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        repository_id: { type: string, format: uuid }
+        repository_full_name: { type: string }
+        trigger: { type: string, enum: [manual, push, schedule] }
+        status: { $ref: "#/components/schemas/ScanStatus" }
+        ref: { type: string }
+        commit_sha: { type: string }
+        scanner_version: { type: string }
+        files_found: { type: integer }
+        files_scanned: { type: integer }
+        counts: { $ref: "#/components/schemas/Counts" }
+        new_findings: { type: integer }
+        resolved_findings: { type: integer }
+        error_message: { type: string }
+        attempts: { type: integer }
+        max_attempts: { type: integer }
+        next_attempt_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        started_at: { type: [string, "null"], format: date-time }
+        completed_at: { type: [string, "null"], format: date-time }
+        duration_ms: { type: [integer, "null"] }
+    Finding:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        repository_id: { type: string, format: uuid }
+        repository_full_name: { type: string }
+        fingerprint: { type: string, description: "sha256 of repository, rule, file, normalized evidence and detail, and occurrence index; no line numbers" }
+        rule_id: { type: string }
+        title: { type: string }
+        description: { type: string }
+        detail: { type: string }
+        severity: { $ref: "#/components/schemas/Severity" }
+        confidence: { $ref: "#/components/schemas/Confidence" }
+        file_path: { type: string }
+        line: { type: integer }
+        column: { type: integer }
+        evidence: { type: string, description: "Redacted, length-limited excerpt" }
+        remediation: { type: string }
+        status: { $ref: "#/components/schemas/FindingStatus" }
+        status_reason: { type: string }
+        present: { type: boolean, description: Found by the latest completed scan }
+        times_reintroduced: { type: integer }
+        first_detected_at: { type: string, format: date-time }
+        last_detected_at: { type: string, format: date-time }
+        resolved_at: { type: string, format: date-time }
+    FindingEvent:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [detected, resolved, reintroduced, dismissed, accepted_risk, reopened] }
+        scan_id: { type: string, format: uuid }
+        actor_login: { type: string }
+        note: { type: string }
+        created_at: { type: string, format: date-time }
+    TrendPoint:
+      type: object
+      properties:
+        day: { type: string, format: date-time }
+        scans: { type: integer }
+        failed: { type: integer }
+        critical: { type: integer }
+        high: { type: integer }
+        medium: { type: integer }
+        low_info: { type: integer }
+    AuditEntry:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        actor_login: { type: string }
+        action: { type: string }
+        resource_type: { type: string }
+        resource_id: { type: string }
+        metadata: { type: object, additionalProperties: true }
+        created_at: { type: string, format: date-time }
+    Member:
+      type: object
+      properties:
+        user_id: { type: string, format: uuid }
+        login: { type: string }
+        name: { type: string }
+        avatar_url: { type: string }
+        role: { $ref: "#/components/schemas/Role" }
+        joined_at: { type: string, format: date-time }
+    PolicyInput:
+      type: object
+      description: For the organization policy min_severity, scan_schedule and dismiss_min_role are required. For a repository override every field is optional and null inherits; dismiss_min_role is not allowed.
+      additionalProperties: false
+      properties:
+        min_severity: { oneOf: [{ $ref: "#/components/schemas/Severity" }, { type: "null" }] }
+        disabled_rules: { type: [array, "null"], items: { type: string } }
+        custom_rules_yaml: { type: [string, "null"], description: "`version` and `rules` in the CLI's .agentguard.yml format; needs the custom_rules feature" }
+        scan_schedule: { type: [string, "null"], enum: ["off", daily, weekly, null] }
+        dismiss_min_role: { type: [string, "null"], enum: [owner, admin, member, null] }
+    PolicyResponse:
+      type: object
+      properties:
+        policy: { oneOf: [{ $ref: "#/components/schemas/PolicyInput" }, { type: "null" }] }
+        effective: { type: object, additionalProperties: true }
+        description: { type: array, items: { type: string } }
+        known_rules: { type: array, items: { type: string } }
+        can_edit: { type: boolean }
+        plan_allows: { type: object, properties: { policies: { type: boolean }, custom_rules: { type: boolean } } }
+    Notification:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string }
+        title: { type: string }
+        body: { type: string }
+        link: { type: string }
+        read_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+    NotificationPrefs:
+      type: object
+      additionalProperties: false
+      properties:
+        in_app_enabled: { type: boolean }
+        email_enabled: { type: boolean }
+        email_recipients: { type: array, maxItems: 20, items: { type: string, format: email } }
+        kinds: { type: array, items: { type: string, enum: [scan_completed, scan_failed, new_high_findings, repository_disconnected, usage_limit] } }
+    Billing:
+      type: object
+      properties:
+        plan: { $ref: "#/components/schemas/Plan" }
+        subscription: { $ref: "#/components/schemas/Subscription" }
+        usage:
+          type: object
+          properties:
+            monitored_repositories: { type: integer }
+            scans_this_month: { type: integer }
+            members: { type: integer }
+        plans: { type: array, items: { $ref: "#/components/schemas/Plan" } }
+        provider: { type: string, description: "none, or the configured provider; mock exists only outside production" }
+        live: { type: boolean, description: True only for a real provider with live credentials }
+        can_manage: { type: boolean }
+    Url:
+      type: object
+      properties:
+        url: { type: string, format: uri }
+
+paths:
+  /healthz:
+    get: { tags: [Public], security: [], summary: Liveness, responses: { "200": { description: OK } } }
+  /readyz:
+    get: { tags: [Public], security: [], summary: Readiness (database reachable), responses: { "200": { description: Ready }, "503": { description: Not ready } } }
+  /api/v1/meta:
+    get:
+      tags: [Public]
+      security: []
+      summary: Deployment capabilities, without secrets
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Meta" } } } } }
+  /api/v1/rules:
+    get:
+      tags: [Public]
+      security: []
+      summary: Built-in scanner rules
+      responses: { "200": { description: OK } }
+  /api/v1/plans:
+    get:
+      tags: [Public]
+      security: []
+      summary: Plans, limits and features
+      responses: { "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Plan" } } } } } } } }
+
+  /api/v1/auth/github/login:
+    get:
+      tags: [Auth]
+      security: []
+      summary: Start GitHub sign-in (OAuth with PKCE)
+      parameters: [{ name: return_to, in: query, schema: { type: string }, description: Relative dashboard path }]
+      responses: { "302": { $ref: "#/components/responses/Redirect" } }
+  /api/v1/auth/github/callback:
+    get:
+      tags: [Auth]
+      security: []
+      summary: GitHub OAuth callback; sets the session cookie
+      responses: { "302": { $ref: "#/components/responses/Redirect" } }
+  /api/v1/auth/dev-login:
+    post:
+      tags: [Auth]
+      security: []
+      summary: Development-only sign-in without GitHub (404 unless AGENTGUARD_DEV_LOGIN, never in production)
+      requestBody: { content: { application/json: { schema: { type: object, properties: { login: { type: string } } } } } }
+      responses: { "200": { $ref: "#/components/responses/NoContent" }, "404": { $ref: "#/components/responses/Error" } }
+  /api/v1/auth/session:
+    get:
+      tags: [Auth]
+      summary: The signed-in user, CSRF token, organizations and invitations
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Session" } } } }, "401": { $ref: "#/components/responses/Error" } }
+  /api/v1/auth/logout:
+    post: { tags: [Auth], security: [{ session: [], csrf: [] }], summary: Sign out, responses: { "200": { $ref: "#/components/responses/NoContent" } } }
+
+  /api/v1/github/setup:
+    get:
+      tags: [GitHub]
+      summary: GitHub App setup callback; verifies the user can access the installation, claims it and syncs repositories
+      parameters:
+        - { name: installation_id, in: query, schema: { type: integer } }
+        - { name: setup_action, in: query, schema: { type: string } }
+        - { name: state, in: query, schema: { type: string } }
+      responses: { "302": { $ref: "#/components/responses/Redirect" } }
+  /api/v1/webhooks/github:
+    post:
+      tags: [Webhooks]
+      security: []
+      summary: GitHub App webhooks (installation, installation_repositories, push, repository); verified with X-Hub-Signature-256 and de-duplicated by X-GitHub-Delivery
+      responses: { "200": { description: Processed or duplicate }, "401": { $ref: "#/components/responses/Error" } }
+  /api/v1/webhooks/billing/{provider}:
+    post:
+      tags: [Webhooks]
+      security: []
+      summary: Billing provider webhooks; signature-verified and idempotent
+      parameters: [{ name: provider, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { description: Processed or duplicate }, "401": { $ref: "#/components/responses/Error" }, "404": { $ref: "#/components/responses/Error" } }
+  /api/v1/billing/mock/checkout:
+    get:
+      tags: [Billing]
+      security: []
+      summary: Development-only simulated checkout page (404 in production or with another provider)
+      responses: { "200": { description: HTML page }, "404": { $ref: "#/components/responses/Error" } }
+    post:
+      tags: [Billing]
+      security: []
+      summary: Development-only simulated checkout completion
+      responses: { "303": { $ref: "#/components/responses/Redirect" }, "404": { $ref: "#/components/responses/Error" } }
+
+  /api/v1/invitations:
+    get: { tags: [Team], summary: Pending invitations for the signed-in user, responses: { "200": { description: OK } } }
+  /api/v1/invitations/{id}/accept:
+    post: { tags: [Team], security: [{ session: [], csrf: [] }], parameters: [{ $ref: "#/components/parameters/id" }], summary: Accept an invitation, responses: { "200": { description: OK }, "402": { $ref: "#/components/responses/Error" }, "404": { $ref: "#/components/responses/Error" } } }
+  /api/v1/invitations/{id}/decline:
+    post: { tags: [Team], security: [{ session: [], csrf: [] }], parameters: [{ $ref: "#/components/parameters/id" }], summary: Decline an invitation, responses: { "200": { description: OK }, "404": { $ref: "#/components/responses/Error" } } }
+  /api/v1/orgs:
+    get: { tags: [Organizations], summary: Organizations the user belongs to, responses: { "200": { description: OK } } }
+    post:
+      tags: [Organizations]
+      security: [{ session: [], csrf: [] }]
+      summary: Create an organization (the caller becomes owner; Free plan)
+      requestBody: { content: { application/json: { schema: { type: object, required: [name, slug], properties: { name: { type: string, maxLength: 80 }, slug: { type: string } } } } } }
+      responses: { "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Organization" } } } }, "409": { $ref: "#/components/responses/Error" }, "422": { $ref: "#/components/responses/Error" } }
+
+  /api/v1/orgs/{org}:
+    parameters: [{ $ref: "#/components/parameters/org" }]
+    get: { tags: [Organizations], summary: "Organization, role, permissions and plan (viewer)", responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/OrgDetail" } } } }, "404": { $ref: "#/components/responses/Error" } } }
+    patch:
+      tags: [Organizations]
+      security: [{ session: [], csrf: [] }]
+      summary: Rename (admin)
+      requestBody: { content: { application/json: { schema: { type: object, properties: { name: { type: string } } } } } }
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Error" } }
+    delete:
+      tags: [Organizations]
+      security: [{ session: [], csrf: [] }]
+      summary: Delete the organization (owner; confirm with the slug)
+      requestBody: { content: { application/json: { schema: { type: object, properties: { confirm_slug: { type: string } } } } } }
+      responses: { "200": { $ref: "#/components/responses/NoContent" }, "403": { $ref: "#/components/responses/Error" } }
+  /api/v1/orgs/{org}/overview:
+    parameters: [{ $ref: "#/components/parameters/org" }]
+    get: { tags: [Organizations], summary: "Dashboard stats, recent scans, activity and 30-day trend (viewer)", responses: { "200": { description: OK } } }
+
+  /api/v1/orgs/{org}/members:
+    parameters: [{ $ref: "#/components/parameters/org" }]
+    get: { tags: [Team], summary: Members (viewer), responses: { "200": { description: OK } } }
+  /api/v1/orgs/{org}/members/{user}:
+    parameters: [{ $ref: "#/components/parameters/org" }, { $ref: "#/components/parameters/user" }]
+    patch:
+      tags: [Team]
+      security: [{ session: [], csrf: [] }]
+      summary: Change a member's role (admin; owner roles need owner; the last owner can't be demoted)
+      requestBody: { content: { application/json: { schema: { type: object, properties: { role: { $ref: "#/components/schemas/Role" } } } } } }
+      responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Error" }, "409": { $ref: "#/components/responses/Error" } }
+    delete: { tags: [Team], security: [{ session: [], csrf: [] }], summary: Remove a member (admin) or leave (self), responses: { "200": { $ref: "#/components/responses/NoContent" }, "403": { $ref: "#/components/responses/Error" } } }
+  /api/v1/orgs/{org}/invitations:
+    parameters: [{ $ref: "#/components/parameters/org" }]
+    get: { tags: [Team], summary: Pending invitations (viewer), responses: { "200": { description: OK } } }
+    post:
+      tags: [Team]
+      security: [{ session: [], csrf: [] }]
+      summary: Invite a GitHub user (admin; counts against the member limit)
+      requestBody: { content: { application/json: { schema: { type: object, properties: { github_login: { type: string }, role: { $ref: "#/components/schemas/Role" } } } } } }
+      responses: { "201": { description: Created }, "402": { $ref: "#/components/responses/Error" }, "409": { $ref: "#/components/responses/Error" } }
+  /api/v1/orgs/{org}/invitations/{id}:
+    parameters: [{ $ref: "#/components/parameters/org" }, { $ref: "#/components/parameters/id" }]
+    delete: { tags: [Team], security: [{ session: [], csrf: [] }], summary: Revoke an invitation (admin), responses: { "200": { $ref: "#/components/responses/NoContent" } } }
+
+  /api/v1/orgs/{org}/github/install:
+    parameters: [{ $ref: "#/components/parameters/org" }]
+    post: { tags: [GitHub], security: [{ session: [], csrf: [] }], summary: Get a signed GitHub App installation URL (admin), responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Url" } } } }, "503": { $ref: "#/components/responses/Error" } } }
+  /api/v1/orgs/{org}/installations:
+    parameters: [{ $ref: "#/components/parameters/org" }]
+    get: { tags: [GitHub], summary: Connected installations (viewer), responses: { "200": { description: OK } } }
+  /api/v1/orgs/{org}/installations/{id}/sync:
+    parameters: [{ $ref: "#/components/parameters/org" }, { $ref: "#/components/parameters/id" }]
+    post: { tags: [GitHub], security: [{ session: [], csrf: [] }], summary: Re-list the installation's repositories (admin), responses: { "200": { description: OK } } }
+  /api/v1/orgs/{org}/installations/{id}:
+    parameters: [{ $ref: "#/components/parameters/org" }, { $ref: "#/components/parameters/id" }]
+    delete: { tags: [GitHub], security: [{ session: [], csrf: [] }], summary: Disconnect the installation from this organization (admin), responses: { "200": { $ref: "#/components/responses/NoContent" } } }
+
+  /api/v1/orgs/{org}/repositories:
+    parameters: [{ $ref: "#/components/parameters/org" }]
+    get:
+      tags: [Repositories]
+      summary: Repositories (viewer)
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: monitored, in: query, schema: { type: string, enum: ["true", "false"] } }
+        - { $ref: "#/components/parameters/limit" }
+        - { $ref: "#/components/parameters/offset" }
+      responses: { "200": { description: Page of Repository } }
+  /api/v1/orgs/{org}/repositories/{id}:
+    parameters: [{ $ref: "#/components/parameters/org" }, { $ref: "#/components/parameters/id" }]
+    get: { tags: [Repositories], summary: Repository and 30-day trend (viewer), responses: { "200": { description: OK } } }
+    patch:
+      tags: [Repositories]
+      security: [{ session: [], csrf: [] }]
+      summary: Turn monitoring on or off (admin; counts against the repository limit)
+      requestBody: { content: { application/json: { schema: { type: object, required: [monitoring_enabled], properties: { monitoring_enabled: { type: boolean } } } } } }
+      responses: { "200": { description: OK }, "402": { $ref: "#/components/responses/Error" } }
+  /api/v1/orgs/{org}/repositories/{id}/scans:
+    parameters: [{ $ref: "#/components/parameters/org" }, { $ref: "#/components/parameters/id" }]
+    post: { tags: [Scans], security: [{ session: [], csrf: [] }], summary: Scan the default branch now (member), responses: { "202": { description: Queued }, "200": { description: A scan was already active }, "402": { $ref: "#/components/responses/Error" }, "409": { $ref: "#/components/responses/Error" } } }
+  /api/v1/orgs/{org}/repositories/{id}/policy:
+    parameters: [{ $ref: "#/components/parameters/org" }, { $ref: "#/components/parameters/id" }]
+    get: { tags: [Policies], summary: Repository override and effective policy (viewer), responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/PolicyResponse" } } } } } }
+    put:
+      tags: [Policies]
+      security: [{ session: [], csrf: [] }]
+      summary: Set the repository override (admin; policies feature)
+      requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/PolicyInput" } } } }
+      responses: { "200": { description: OK }, "402": { $ref: "#/components/responses/Error" }, "422": { $ref: "#/components/responses/Error" } }
+    delete: { tags: [Policies], security: [{ session: [], csrf: [] }], summary: Remove the override (admin), responses: { "200": { description: OK } } }
+
+  /api/v1/orgs/{org}/scans:
+    parameters: [{ $ref: "#/components/parameters/org" }]
+    get:
+      tags: [Scans]
+      summary: Scans, newest first (viewer)
+      parameters:
+        - { name: repository_id, in: query, schema: { type: string, format: uuid } }
+        - { name: status, in: query, schema: { type: string }, description: Comma-separated ScanStatus values }
+        - { $ref: "#/components/parameters/limit" }
+        - { $ref: "#/components/parameters/offset" }
+      responses: { "200": { description: Page of Scan } }
+    post:
+      tags: [Scans]
+      security: [{ session: [], csrf: [] }]
+      summary: Scan a repository now (member)
+      requestBody: { content: { application/json: { schema: { type: object, properties: { repository_id: { type: string, format: uuid } } } } } }
+      responses: { "202": { description: Queued }, "200": { description: A scan was already active } }
+  /api/v1/orgs/{org}/scans/{id}:
+    parameters: [{ $ref: "#/components/parameters/org" }, { $ref: "#/components/parameters/id" }]
+    get: { tags: [Scans], summary: Scan (viewer), responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Scan" } } } } } }
+  /api/v1/orgs/{org}/scans/{id}/cancel:
+    parameters: [{ $ref: "#/components/parameters/org" }, { $ref: "#/components/parameters/id" }]
+    post: { tags: [Scans], security: [{ session: [], csrf: [] }], summary: Cancel a queued or running scan (member), responses: { "200": { description: OK }, "409": { $ref: "#/components/responses/Error" } } }
+
+  /api/v1/orgs/{org}/findings:
+    parameters: [{ $ref: "#/components/parameters/org" }]
+    get:
+      tags: [Findings]
+      summary: Findings, most severe first (viewer)
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: severity, in: query, schema: { type: string }, description: Comma-separated }
+        - { name: confidence, in: query, schema: { type: string }, description: Comma-separated }
+        - { name: status, in: query, schema: { type: string }, description: Comma-separated }
+        - { name: repository_id, in: query, schema: { type: string, format: uuid } }
+        - { name: rule_id, in: query, schema: { type: string } }
+        - { name: scan_id, in: query, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/limit" }
+        - { $ref: "#/components/parameters/offset" }
+      responses: { "200": { description: Page of Finding } }
+  /api/v1/orgs/{org}/findings/rules:
+    parameters: [{ $ref: "#/components/parameters/org" }]
+    get: { tags: [Findings], summary: Rule IDs with finding counts (viewer), responses: { "200": { description: OK } } }
+  /api/v1/orgs/{org}/findings/{id}:
+    parameters: [{ $ref: "#/components/parameters/org" }, { $ref: "#/components/parameters/id" }]
+    get: { tags: [Findings], summary: "Finding, its events and whether the caller can triage it (viewer)", responses: { "200": { description: OK } } }
+  /api/v1/orgs/{org}/findings/{id}/status:
+    parameters: [{ $ref: "#/components/parameters/org" }, { $ref: "#/components/parameters/id" }]
+    post:
+      tags: [Findings]
+      security: [{ session: [], csrf: [] }]
+      summary: Dismiss, accept the risk of, or reopen a finding (role set by the policy's dismiss_min_role)
+      requestBody: { content: { application/json: { schema: { type: object, required: [status], properties: { status: { type: string, enum: [dismissed, accepted_risk, open] }, reason: { type: string, maxLength: 1000, description: Required unless reopening } } } } } }
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Finding" } } } }, "403": { $ref: "#/components/responses/Error" }, "422": { $ref: "#/components/responses/Error" } }
+
+  /api/v1/orgs/{org}/policy:
+    parameters: [{ $ref: "#/components/parameters/org" }]
+    get: { tags: [Policies], summary: Organization policy (viewer), responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/PolicyResponse" } } } } } }
+    put:
+      tags: [Policies]
+      security: [{ session: [], csrf: [] }]
+      summary: Replace the organization policy (admin; policies feature, custom_rules and automatic_scans where used)
+      requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/PolicyInput" } } } }
+      responses: { "200": { description: OK }, "402": { $ref: "#/components/responses/Error" }, "422": { $ref: "#/components/responses/Error" } }
+  /api/v1/orgs/{org}/policy/validate:
+    parameters: [{ $ref: "#/components/parameters/org" }]
+    post:
+      tags: [Policies]
+      security: [{ session: [], csrf: [] }]
+      summary: Check custom rules YAML without saving (viewer)
+      requestBody: { content: { application/json: { schema: { type: object, properties: { custom_rules_yaml: { type: string } } } } } }
+      responses: { "200": { description: "{valid, errors} or {valid, rules}" } }
+
+  /api/v1/orgs/{org}/audit-log:
+    parameters: [{ $ref: "#/components/parameters/org" }]
+    get:
+      tags: [Audit]
+      summary: Append-only audit log (admin; audit_log feature)
+      parameters:
+        - { name: action, in: query, schema: { type: string } }
+        - { $ref: "#/components/parameters/limit" }
+        - { $ref: "#/components/parameters/offset" }
+      responses: { "200": { description: Page of AuditEntry }, "402": { $ref: "#/components/responses/Error" }, "403": { $ref: "#/components/responses/Error" } }
+
+  /api/v1/orgs/{org}/notifications:
+    parameters: [{ $ref: "#/components/parameters/org" }]
+    get: { tags: [Notifications], summary: The caller's in-app notifications and unread count, responses: { "200": { description: OK } } }
+  /api/v1/orgs/{org}/notifications/read:
+    parameters: [{ $ref: "#/components/parameters/org" }]
+    post:
+      tags: [Notifications]
+      security: [{ session: [], csrf: [] }]
+      summary: Mark one (id) or all notifications read
+      requestBody: { content: { application/json: { schema: { type: object, properties: { id: { type: string, format: uuid } } } } } }
+      responses: { "200": { $ref: "#/components/responses/NoContent" } }
+  /api/v1/orgs/{org}/notification-preferences:
+    parameters: [{ $ref: "#/components/parameters/org" }]
+    get: { tags: [Notifications], summary: Notification settings (viewer), responses: { "200": { description: OK } } }
+    put:
+      tags: [Notifications]
+      security: [{ session: [], csrf: [] }]
+      summary: Update notification settings (admin; email needs the notifications_email feature)
+      requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/NotificationPrefs" } } } }
+      responses: { "200": { description: OK }, "402": { $ref: "#/components/responses/Error" } }
+
+  /api/v1/orgs/{org}/billing:
+    parameters: [{ $ref: "#/components/parameters/org" }]
+    get: { tags: [Billing], summary: "Plan, subscription, usage and provider status (viewer)", responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Billing" } } } } } }
+  /api/v1/orgs/{org}/billing/checkout:
+    parameters: [{ $ref: "#/components/parameters/org" }]
+    post:
+      tags: [Billing]
+      security: [{ session: [], csrf: [] }]
+      summary: Start checkout for a paid plan (owner); 503 when no provider is configured
+      requestBody: { content: { application/json: { schema: { type: object, properties: { plan_id: { type: string } } } } } }
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Url" } } } }, "503": { $ref: "#/components/responses/Error" } }
+  /api/v1/orgs/{org}/billing/portal:
+    parameters: [{ $ref: "#/components/parameters/org" }]
+    post: { tags: [Billing], security: [{ session: [], csrf: [] }], summary: Billing portal link (owner), responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Url" } } } }, "503": { $ref: "#/components/responses/Error" } } }

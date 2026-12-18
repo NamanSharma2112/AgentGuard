@@ -25,6 +25,7 @@ scans, and it never contacts the services a configuration names.
 - [Example report](#example-report)
 - [JSON reports](#json-reports)
 - [GitHub Action](#github-action)
+- [AgentGuard Cloud](#agentguard-cloud)
 - [Custom rules](#custom-rules)
 - [Severity and confidence](#severity-and-confidence)
 - [Known limitations](#known-limitations)
@@ -320,6 +321,37 @@ commit, so a pull request cannot weaken the rules that check it. See the
 code scanning, fork pull requests, limitations and troubleshooting, and
 [`examples/workflows`](examples/workflows) for ready-made workflows.
 
+## AgentGuard Cloud
+
+AgentGuard Cloud is a self-hostable web service in this repository that runs
+the same scanner continuously against your GitHub repositories and keeps a
+shared history of the findings: GitHub sign-in, organizations and roles, a
+read-only GitHub App, scans on push, on a schedule or on demand, findings
+tracked across scans with triage, policies and custom rules, an audit log,
+notifications and plan limits.
+
+- Go API and worker (`cmd/agentguard-cloud-api`, `cmd/agentguard-cloud-worker`,
+  `internal/cloud`), PostgreSQL, and a Next.js dashboard (`cloud/web`).
+- Repository contents are downloaded read-only; only agent configuration
+  files are extracted and nothing is executed.
+- No payment provider is integrated yet: billing stays off unless you add one
+  ([billing configuration](docs/billing-configuration.md)).
+
+Try it locally against a mock GitHub, with no accounts needed:
+
+```sh
+docker compose up -d postgres
+./scripts/cloud-dev.sh                        # API, worker, mock GitHub
+cd cloud/web && npm ci && npm run dev         # http://localhost:3000
+```
+
+See [local development](docs/local-development.md),
+[architecture](docs/cloud-architecture.md),
+[GitHub App setup](docs/github-app-setup.md),
+[deployment](docs/deployment.md), [security model](docs/security-model.md)
+and the [API](docs/api.md). The CLI and the GitHub Action don't depend on
+any of it.
+
 ## Custom rules
 
 Teams can add their own patterns in a YAML file and pass it with `--config`:
@@ -453,6 +485,7 @@ public issue.
 - [Third-party software](docs/third-party.md)
 - [JSON report reference](docs/json-report.md)
 - [Security assumptions, false positives and limitations](docs/security.md)
+- AgentGuard Cloud: [architecture](docs/cloud-architecture.md), [local development](docs/local-development.md), [GitHub App setup](docs/github-app-setup.md), [deployment](docs/deployment.md), [security model](docs/security-model.md), [billing](docs/billing-configuration.md), [API](docs/api.md)
 
 ## License
 
