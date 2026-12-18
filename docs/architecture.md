@@ -131,6 +131,44 @@ options from a configuration file. A new front end adds a package next to
 `internal` once their API is stable, and adds reporters for its own formats
 (for example pull-request annotations) alongside the existing ones.
 
+## The GitHub Action (Stage 2)
+
+The Action is a second front end, `cmd/agentguard-action`, beside the
+command line. It drives the same scanner, rules and reporters:
+
+```
+workflow inputs + event payload
+        │
+internal/action ── reads inputs and the event, chooses the files
+        │       └─ internal/gitdiff: runs git to list changed files
+        ▼
+scanner.Scan(root, Options{Only: changed files})
+        ▼
+reporter.Terminal / reporter.SARIF
+```
+
+- **Changed files narrow the scan, never widen it.** `scanner.Options.Only`
+  keeps only files discovery found anyway, so a path from git that is not an
+  agent file, is deleted, or lies in an excluded directory is never read.
+- **Changes are a tree comparison.** `gitdiff.Detect` runs
+  `git diff --name-status -z --no-renames BASE HEAD`. It needs only the two
+  commits, not their history, so it works in a shallow CI checkout (the base
+  commit is fetched by ID if missing). A rename is a deletion plus an
+  addition, so the new path is always scanned. If the base branch has moved
+  on, files it changed are listed too: the scan may cover a little more than
+  the pull request, never less.
+- **Failure means a full scan.** If the changes cannot be determined (no
+  base, as on a newly pushed branch; a base that cannot be fetched; a git
+  error), the Action warns and scans every agent file.
+- **Only git is run.** `internal/gitdiff` is the only package that may import
+  `os/exec`, with fixed arguments and no shell, and a test enforces this. The
+  `agentguard` command still cannot run programs at all.
+- **The checkout is untrusted.** A pull request controls its files, so the
+  Action refuses a scan root that is, or is inside, a symbolic link leading
+  out of the checkout, and never writes the SARIF report through a link or
+  over an agent file. By default the report goes to the runner's temporary
+  directory, outside the checkout.
+
 `reporter.SARIF` writes SARIF 2.1.0 from the same `Report` as the other
 formats. It needs the list of rules the scan applied, which the caller puts
 in `Report.Rules` as `reporter.RuleInfo` values, so the reporter still does

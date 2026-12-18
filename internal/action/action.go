@@ -1,0 +1,257 @@
+package action
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/NamanSharma2112/AgentGuard/internal/cli"
+	"github.com/NamanSharma2112/AgentGuard/internal/config"
+	"github.com/NamanSharma2112/AgentGuard/internal/discovery"
+	"github.com/NamanSharma2112/AgentGuard/internal/findings"
+	"github.com/NamanSharma2112/AgentGuard/internal/gitdiff"
+	"github.com/NamanSharma2112/AgentGuard/internal/reporter"
+	"github.com/NamanSharma2112/AgentGuard/internal/scanner"
+)
+
+// Exit statuses, the same as the command line's: a CI job can tell "the
+// scan found something" (1) from "the Action was misconfigured" (2) and
+// "the scan did not run" (3).
+const (
+	ExitOK       = cli.ExitOK
+	ExitFindings = cli.ExitFindings
+	ExitUsage    = cli.ExitUsage
+	ExitError    = cli.ExitError
+)
+
+// Outcome is everything a run produced, for the step's outputs and for
+// tests.
+type Outcome struct {
+	Inputs *Inputs
+	Event  Event
+	// Mode is the scan mode actually used. It is ModeFull when a
+	// changed-files scan was asked for but the changes could not be
+	// determined; Fallback then says why.
+	Mode     string
+	Fallback string
+	// Changes are the files that differ from the base, in changed mode.
+	Changes *gitdiff.Changes
+	Result  *scanner.Result
+	Report  reporter.Report
+	// Warnings are problems that did not stop the scan.
+	Warnings []string
+	Status   int
+}
+
+// Run runs the Action with the environment env and returns the exit
+// status. The terminal report goes to stdout, problems to stderr.
+func Run(env func(string) string, stdout, stderr io.Writer) int {
+	o := run(context.Background(), env, stderr)
+	for _, w := range o.Warnings {
+		fmt.Fprintf(stderr, "agentguard: warning: %s\n", clean(w))
+	}
+	if o.Result == nil {
+		return o.Status
+	}
+	if err := reporter.Terminal(stdout, o.Report); err != nil {
+		fmt.Fprintf(stderr, "agentguard: write report: %s\n", clean(err.Error()))
+		return ExitError
+	}
+	return o.Status
+}
+
+// run does the work of Run, except printing the terminal report and the
+// warnings. Errors that stop the run are printed to stderr.
+func run(ctx context.Context, env getenv, stderr io.Writer) *Outcome {
+	o := &Outcome{}
+	fail := func(status int, err error) *Outcome {
+		printError(stderr, err)
+		o.Status = status
+		return o
+	}
+
+	in, err := parseInputs(env)
+	if err != nil {
+		return fail(ExitUsage, fmt.Errorf("invalid input:\n%w", err))
+	}
+	o.Inputs = in
+	cfg := config.Default()
+	if in.Config != "" {
+		if cfg, err = config.Load(in.Config); err != nil {
+			return fail(ExitUsage, fmt.Errorf("invalid configuration:\n%w", err))
+		}
+	}
+	if info, err := os.Stat(in.Root); err != nil || !info.IsDir() {
+		return fail(ExitUsage, fmt.Errorf("path %q is not a directory in the repository checkout", in.RootRel))
+	}
+	// The scanner follows a symbolic link at its root, because on the
+	// command line the user chose that path. Here a pull request controls
+	// the checkout and could turn the scanned directory into a link to
+	// anywhere on the runner, so the resolved root must stay inside it.
+	if err := rootInsideWorkspace(in); err != nil {
+		return fail(ExitError, err)
+	}
+
+	o.Event, err = readEvent(env)
+	if err != nil {
+		o.Warnings = append(o.Warnings, err.Error())
+	}
+
+	// In changed mode, a failure to list the changes falls back to a full
+	// scan. Scanning more than asked costs time; scanning less would let
+	// a change through unchecked.
+	o.Mode = in.Mode
+	var only []string
+	if in.Mode == ModeChanged {
+		base := in.Base
+		if base == "" {
+			base = o.Event.Base
+		}
+		o.Changes, err = gitdiff.Detect(ctx, in.Root, base, gitdiff.Options{Fetch: true})
+		switch {
+		case errors.Is(err, gitdiff.ErrNoBase):
+			o.Fallback = fmt.Sprintf("the %s event has no base commit to compare with", eventName(o.Event))
+		case err != nil:
+			o.Fallback = "the changed files could not be determined: " + err.Error()
+		default:
+			only = append([]string{}, o.Changes.Changed...) // non-nil: scan only these
+		}
+		if o.Fallback != "" {
+			o.Mode = ModeFull
+			o.Changes = nil
+			o.Warnings = append(o.Warnings, o.Fallback+"; scanning every agent file instead")
+		}
+	}
+
+	applied := cfg.Rules()
+	res, err := scanner.Scan(in.Root, scanner.Options{
+		MaxFileSize:  cfg.MaxFileSize,
+		ExcludedDirs: cfg.ExcludedDirs,
+		Rules:        applied,
+		Only:         only,
+	})
+	if err != nil {
+		return fail(ExitError, fmt.Errorf("scan failed: %w", err))
+	}
+	o.Result = res
+	o.Report = reporter.NewReport("agentguard", cli.Version(), repositoryName(env, in),
+		len(res.Files), res.Scanned, findings.SeverityInfo, res.Findings)
+	o.Report.Rules = cli.RuleInfo(append(scanner.FileRules(), applied...))
+	o.Report.URIPrefix = in.RootRel
+
+	if err := writeSARIF(in, o.Report); err != nil {
+		return fail(ExitError, err)
+	}
+
+	o.Status = ExitOK
+	if in.FailOn != 0 {
+		for _, f := range res.Findings {
+			if f.Severity.AtLeast(in.FailOn) {
+				o.Status = ExitFindings
+				break
+			}
+		}
+	}
+	return o
+}
+
+// writeSARIF writes the SARIF report to in.SARIFFile. The file may be
+// inside the checked-out repository, whose content a pull request
+// controls, so it refuses to write through a symbolic link (which could
+// point anywhere on the runner), to anything but a regular file, or over
+// an agent file.
+func writeSARIF(in *Inputs, r reporter.Report) error {
+	var buf bytes.Buffer
+	if err := reporter.SARIF(&buf, r); err != nil {
+		return err
+	}
+	path := in.SARIFFile
+	if discovery.IsAgentFile(filepath.Base(path)) {
+		return fmt.Errorf("sarif-file %q is an agent instruction file; choose another name", filepath.Base(path))
+	}
+	switch info, err := os.Lstat(path); {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return fmt.Errorf("write SARIF report: %w", err)
+	case !info.Mode().IsRegular():
+		return fmt.Errorf("write SARIF report: %q exists and is not a regular file (it may be a symbolic link); refusing to write to it", path)
+	}
+
+	var f *os.File
+	var err error
+	if _, rel, ierr := insideWorkspace(in.Workspace, path); ierr == nil {
+		// os.Root refuses any path, through symbolic links included, that
+		// leads out of the workspace.
+		root, rerr := os.OpenRoot(in.Workspace)
+		if rerr != nil {
+			return fmt.Errorf("write SARIF report: %w", rerr)
+		}
+		defer root.Close()
+		f, err = root.OpenFile(filepath.FromSlash(rel), os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	} else {
+		f, err = os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	}
+	if err != nil {
+		return fmt.Errorf("write SARIF report: %w", err)
+	}
+	if _, err := f.Write(buf.Bytes()); err != nil {
+		f.Close()
+		return fmt.Errorf("write SARIF report: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("write SARIF report: %w", err)
+	}
+	return nil
+}
+
+// rootInsideWorkspace checks that the scan root, with symbolic links
+// resolved, is inside the workspace, with its own links resolved.
+func rootInsideWorkspace(in *Inputs) error {
+	ws, err := filepath.EvalSymlinks(in.Workspace)
+	if err != nil {
+		return fmt.Errorf("resolve the workspace: %w", err)
+	}
+	root, err := filepath.EvalSymlinks(in.Root)
+	if err != nil {
+		return fmt.Errorf("resolve path %q: %w", in.RootRel, err)
+	}
+	if _, _, err := insideWorkspace(ws, root); err != nil {
+		return fmt.Errorf("path %q is a symbolic link, or is inside one, that leads outside the repository checkout; refusing to scan it", in.RootRel)
+	}
+	return nil
+}
+
+// repositoryName is the name shown in reports: owner/name on GitHub.
+func repositoryName(env getenv, in *Inputs) string {
+	if r := strings.TrimSpace(env("GITHUB_REPOSITORY")); r != "" {
+		return r
+	}
+	return filepath.Base(in.Workspace)
+}
+
+func eventName(ev Event) string {
+	if ev.Name == "" {
+		return "workflow"
+	}
+	return ev.Name
+}
+
+// printError writes err to w, one sanitized line at a time: messages can
+// contain file names and git output.
+func printError(w io.Writer, err error) {
+	for i, line := range strings.Split(err.Error(), "\n") {
+		prefix := "agentguard: "
+		if i > 0 {
+			prefix = "  "
+		}
+		fmt.Fprintf(w, "%s%s\n", prefix, clean(line))
+	}
+}
+
+func clean(s string) string { return findings.Sanitize(s, 1000) }

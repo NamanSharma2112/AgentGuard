@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/NamanSharma2112/AgentGuard/internal/discovery"
@@ -29,12 +30,20 @@ type Options struct {
 	// ExcludedDirs are directory names not scanned. Nil means
 	// discovery.DefaultExcludedDirs; an empty, non-nil slice excludes nothing.
 	ExcludedDirs []string
+	// Only, when not nil, limits the scan to these files: slash-separated
+	// paths relative to the root, such as the files a pull request
+	// changed. It narrows discovery and never widens it: a path is scanned
+	// only if discovery finds it as an agent file or link, so a listed
+	// path that is not an agent file, does not exist (a deleted file) or
+	// lies in an excluded directory is ignored. An empty, non-nil slice
+	// scans nothing.
+	Only []string
 }
 
 // Result is the outcome of a scan.
 type Result struct {
-	// Files lists every agent file found, scanned or not, as
-	// slash-separated paths relative to the root.
+	// Files lists every agent file found (within Options.Only, if set),
+	// scanned or not, as slash-separated paths relative to the root.
 	Files []string
 	// Scanned counts the files whose content the rules inspected.
 	Scanned int
@@ -64,6 +73,16 @@ func Scan(root string, opts Options) (*Result, error) {
 		return nil, err
 	}
 	defer r.Close()
+
+	if opts.Only != nil {
+		keep := make(map[string]bool, len(opts.Only))
+		for _, p := range opts.Only {
+			keep[p] = true
+		}
+		inScope := func(p string) bool { return keep[filepath.ToSlash(p)] }
+		found.Files = slices.DeleteFunc(found.Files, func(p string) bool { return !inScope(p) })
+		found.Links = slices.DeleteFunc(found.Links, func(p string) bool { return !inScope(p) })
+	}
 
 	result := &Result{}
 	var all []findings.Finding

@@ -38,6 +38,10 @@ type Options struct {
 	ExcludedDirs []string
 }
 
+// IsAgentFile reports whether path, relative to a scan root, names a file
+// that AI coding agents may consume.
+func IsAgentFile(path string) bool { return isAgentFile(path) }
+
 // isAgentFile reports whether path names a file that AI coding agents may
 // consume. path should be relative to the scan root. Matching is
 // case-insensitive because macOS and Windows filesystems usually are, so an

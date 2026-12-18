@@ -200,7 +200,7 @@ func runScan(args []string, stdout, stderr io.Writer) int {
 
 	report := reporter.NewReport("agentguard", Version(), repositoryName(opts.path),
 		len(res.Files), res.Scanned, opts.minSeverity, res.Findings)
-	report.Rules = ruleInfo(append(scanner.FileRules(), applied...))
+	report.Rules = RuleInfo(append(scanner.FileRules(), applied...))
 	write := map[string]func(io.Writer, reporter.Report) error{
 		"text": reporter.Terminal, "json": reporter.JSON, "sarif": reporter.SARIF,
 	}[opts.format]
@@ -221,9 +221,9 @@ func runScan(args []string, stdout, stderr io.Writer) int {
 	return ExitOK
 }
 
-// ruleInfo describes rules for the reporter, which does not depend on the
+// RuleInfo describes rules for the reporter, which does not depend on the
 // rules package.
-func ruleInfo(rs []rules.Rule) []reporter.RuleInfo {
+func RuleInfo(rs []rules.Rule) []reporter.RuleInfo {
 	out := make([]reporter.RuleInfo, 0, len(rs))
 	for _, r := range rs {
 		out = append(out, reporter.RuleInfo{
