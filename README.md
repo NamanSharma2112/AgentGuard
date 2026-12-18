@@ -157,6 +157,7 @@ until you allow them; building from source avoids this.
 agentguard scan .                                 # scan the current directory
 agentguard scan ./repo --severity medium          # hide low and info findings
 agentguard scan . --format json > report.json     # machine-readable report
+agentguard scan . --format sarif > report.sarif   # SARIF 2.1.0 for code scanning
 agentguard scan . --fail-on high                  # exit 1 on any high or critical finding
 agentguard scan . --config agentguard.yaml        # add settings and custom rules
 agentguard rules list                             # list every rule
@@ -169,7 +170,7 @@ a path, so `agentguard scan -- -odd-name` works.
 
 | Flag | Meaning |
 |------|---------|
-| `--format text\|json` | Output format (default `text`). |
+| `--format text\|json\|sarif` | Output format (default `text`). `sarif` is SARIF 2.1.0 for code-scanning tools; see [SARIF reports](docs/sarif.md). |
 | `--severity LEVEL` | Show only findings at or above `LEVEL` (default `info`). |
 | `--fail-on LEVEL` | Exit with status 1 if any finding is at or above `LEVEL` (default `none`). Findings hidden by `--severity` still count, so hiding noise cannot weaken a CI check. |
 | `--config FILE` | Read settings and custom rules from `FILE`. |
@@ -406,6 +407,7 @@ public issue.
 - [Architecture](docs/architecture.md)
 - [Rule catalog](docs/rules.md)
 - [Configuration reference](docs/configuration.md)
+- [SARIF reports](docs/sarif.md)
 - [JSON report reference](docs/json-report.md)
 - [Security assumptions, false positives and limitations](docs/security.md)
 

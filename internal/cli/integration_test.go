@@ -208,12 +208,14 @@ func snapshot(t *testing.T, root string) map[string]fileState {
 func TestScanningChangesNothingAndIsDeterministic(t *testing.T) {
 	for _, root := range []string{"../../testdata", "../../examples"} {
 		before := snapshot(t, root)
-		first, _, _ := run(t, "scan", root, "--format", "json")
-		second, _, _ := run(t, "scan", root, "--format", "json")
-		run(t, "scan", root) // the text report too
-		if first != second {
-			t.Errorf("%s: two scans gave different reports", root)
+		for _, format := range []string{"json", "sarif"} {
+			first, _, _ := run(t, "scan", root, "--format", format)
+			second, _, _ := run(t, "scan", root, "--format", format)
+			if first != second {
+				t.Errorf("%s: two %s scans gave different reports", root, format)
+			}
 		}
+		run(t, "scan", root) // the text report too
 		after := snapshot(t, root)
 		if len(after) != len(before) {
 			t.Errorf("%s: %d files before the scan, %d after", root, len(before), len(after))
@@ -223,5 +225,67 @@ func TestScanningChangesNothingAndIsDeterministic(t *testing.T) {
 				t.Errorf("%s changed during the scan", path)
 			}
 		}
+	}
+}
+
+// TestSARIFMatchesJSON checks that the SARIF report of every fixture holds
+// the same findings, at the same places, as the JSON report, and that its
+// rule list is the full set the scan applied.
+func TestSARIFMatchesJSON(t *testing.T) {
+	rulesOut, _, _ := run(t, "rules", "list")
+	ruleCount := strings.Count(rulesOut, "\nAG")
+
+	for _, fx := range fixtures {
+		t.Run(fx.name, func(t *testing.T) {
+			dir := filepath.Join("..", "..", filepath.FromSlash(fx.dir))
+			stdout, stderr, status := run(t, "scan", dir, "--format", "sarif")
+			if status != ExitOK || stderr != "" {
+				t.Fatalf("status %d, stderr %q", status, stderr)
+			}
+			var log struct {
+				Runs []struct {
+					Tool struct {
+						Driver struct {
+							Rules []struct {
+								ID string `json:"id"`
+							} `json:"rules"`
+						} `json:"driver"`
+					} `json:"tool"`
+					Results []struct {
+						RuleID     string `json:"ruleId"`
+						Properties struct {
+							Severity string `json:"agentguard/severity"`
+						} `json:"properties"`
+						Locations []struct {
+							PhysicalLocation struct {
+								ArtifactLocation struct {
+									URI string `json:"uri"`
+								} `json:"artifactLocation"`
+								Region struct {
+									StartLine   int `json:"startLine"`
+									StartColumn int `json:"startColumn"`
+								} `json:"region"`
+							} `json:"physicalLocation"`
+						} `json:"locations"`
+					} `json:"results"`
+				} `json:"runs"`
+			}
+			if err := json.Unmarshal([]byte(stdout), &log); err != nil {
+				t.Fatalf("invalid SARIF JSON: %v", err)
+			}
+			if n := len(log.Runs[0].Tool.Driver.Rules); n != ruleCount {
+				t.Errorf("%d SARIF rules, 'rules list' shows %d", n, ruleCount)
+			}
+			var got []string
+			for _, r := range log.Runs[0].Results {
+				loc := r.Locations[0].PhysicalLocation
+				got = append(got, finding{r.RuleID, r.Properties.Severity,
+					loc.ArtifactLocation.URI, loc.Region.StartLine, loc.Region.StartColumn}.String())
+			}
+			if want := scanJSON(t, dir); !slices.Equal(got, want) {
+				t.Errorf("SARIF and JSON differ.\nSARIF: %s\n JSON: %s",
+					strings.Join(got, "\n       "), strings.Join(want, "\n       "))
+			}
+		})
 	}
 }

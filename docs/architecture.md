@@ -129,4 +129,9 @@ and findings, independent of output format, and `config.Load` builds the
 options from a configuration file. A new front end adds a package next to
 `internal/cli`, or moves `scanner`, `config`, `findings` and `rules` out of
 `internal` once their API is stable, and adds reporters for its own formats
-(for example SARIF or pull-request annotations) alongside the existing ones.
+(for example pull-request annotations) alongside the existing ones.
+
+`reporter.SARIF` writes SARIF 2.1.0 from the same `Report` as the other
+formats. It needs the list of rules the scan applied, which the caller puts
+in `Report.Rules` as `reporter.RuleInfo` values, so the reporter still does
+not depend on the rules package.

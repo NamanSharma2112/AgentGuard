@@ -1,10 +1,11 @@
 // Package reporter writes scan results for people (Terminal) and for
-// programs (JSON). It knows nothing about how a scan is run: it formats a
-// Report, so the same scan can feed either format, or a future one.
+// programs (JSON, and SARIF for code-scanning tools). It knows nothing
+// about how a scan is run: it formats a Report, so the same scan can feed
+// any format.
 //
 // Everything in a Report may come from an attacker-controlled repository
 // (file names, evidence) or from a user's configuration (custom rule
-// names), so both formats escape characters that could act on a terminal.
+// names), so every format escapes characters that could act on a terminal.
 package reporter
 
 import (
@@ -25,6 +26,15 @@ type Report struct {
 	MinSeverity findings.Severity
 	Findings    []findings.Finding
 	Hidden      int
+
+	// Rules are the rules the scan applied. Only formats that list rules
+	// (SARIF) use them; the others describe findings alone.
+	Rules []RuleInfo
+	// URIPrefix is the scan root's slash-separated path relative to the
+	// repository root, or empty when the scan root is the repository
+	// root. Formats that link findings to repository files (SARIF) put it
+	// in front of each file path.
+	URIPrefix string
 }
 
 // NewReport builds a Report from a scan's findings, keeping those at or

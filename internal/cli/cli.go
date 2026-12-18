@@ -16,6 +16,7 @@ import (
 	"github.com/NamanSharma2112/AgentGuard/internal/config"
 	"github.com/NamanSharma2112/AgentGuard/internal/findings"
 	"github.com/NamanSharma2112/AgentGuard/internal/reporter"
+	"github.com/NamanSharma2112/AgentGuard/internal/rules"
 	"github.com/NamanSharma2112/AgentGuard/internal/scanner"
 )
 
@@ -51,7 +52,9 @@ PATH (default: the current directory). Files are only read: nothing is run,
 changed or sent anywhere.
 
 Flags:
-  --format FORMAT    Output format: text or json (default text).
+  --format FORMAT    Output format: text, json or sarif (default text).
+                     SARIF 2.1.0 is for code-scanning tools such as GitHub
+                     code scanning.
   --severity LEVEL   Show only findings at or above LEVEL (default info).
   --fail-on LEVEL    Exit with status 1 if any finding is at or above LEVEL,
                      including findings hidden by --severity (default none).
@@ -72,6 +75,7 @@ Examples:
   agentguard scan .
   agentguard scan ./repo --severity medium
   agentguard scan . --format json > report.json
+  agentguard scan . --format sarif > agentguard.sarif
   agentguard scan . --fail-on high --config agentguard.yaml
 `
 
@@ -129,7 +133,7 @@ func runHelp(args []string, stdout, stderr io.Writer) int {
 // scanOptions are the parsed and validated scan flags.
 type scanOptions struct {
 	path        string
-	json        bool
+	format      string // "text", "json" or "sarif"
 	minSeverity findings.Severity
 	failOn      findings.Severity // zero: never fail on findings
 	configPath  string
@@ -159,12 +163,10 @@ func runScan(args []string, stdout, stderr io.Writer) int {
 	default:
 		return usageError(stderr, "scan", fmt.Sprintf("expected one path, got %d: %s", len(paths), strings.Join(paths, " ")))
 	}
-	switch strings.ToLower(*format) {
-	case "text":
-	case "json":
-		opts.json = true
+	switch opts.format = strings.ToLower(*format); opts.format {
+	case "text", "json", "sarif":
 	default:
-		return usageError(stderr, "scan", fmt.Sprintf("invalid --format %q: want text or json", *format))
+		return usageError(stderr, "scan", fmt.Sprintf("invalid --format %q: want text, json or sarif", *format))
 	}
 	if opts.minSeverity, err = findings.ParseSeverity(*severity); err != nil {
 		return usageError(stderr, "scan", "--severity: "+err.Error())
@@ -185,10 +187,11 @@ func runScan(args []string, stdout, stderr io.Writer) int {
 		return status
 	}
 
+	applied := cfg.Rules()
 	res, err := scanner.Scan(opts.path, scanner.Options{
 		MaxFileSize:  cfg.MaxFileSize,
 		ExcludedDirs: cfg.ExcludedDirs,
-		Rules:        cfg.Rules(),
+		Rules:        applied,
 	})
 	if err != nil {
 		printError(stderr, fmt.Errorf("scan failed: %w", err))
@@ -197,10 +200,10 @@ func runScan(args []string, stdout, stderr io.Writer) int {
 
 	report := reporter.NewReport("agentguard", Version(), repositoryName(opts.path),
 		len(res.Files), res.Scanned, opts.minSeverity, res.Findings)
-	write := reporter.Terminal
-	if opts.json {
-		write = reporter.JSON
-	}
+	report.Rules = ruleInfo(append(scanner.FileRules(), applied...))
+	write := map[string]func(io.Writer, reporter.Report) error{
+		"text": reporter.Terminal, "json": reporter.JSON, "sarif": reporter.SARIF,
+	}[opts.format]
 	if err := write(stdout, report); err != nil {
 		printError(stderr, fmt.Errorf("write report: %w", err))
 		return ExitError
@@ -216,6 +219,20 @@ func runScan(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	return ExitOK
+}
+
+// ruleInfo describes rules for the reporter, which does not depend on the
+// rules package.
+func ruleInfo(rs []rules.Rule) []reporter.RuleInfo {
+	out := make([]reporter.RuleInfo, 0, len(rs))
+	for _, r := range rs {
+		out = append(out, reporter.RuleInfo{
+			ID: r.ID, Title: r.Title, Category: string(r.Category),
+			Description: r.Description, Remediation: r.Remediation,
+			Severity: r.Severity, Confidence: r.Confidence,
+		})
+	}
+	return out
 }
 
 func runRules(args []string, stdout, stderr io.Writer) int {
