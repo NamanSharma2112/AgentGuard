@@ -43,9 +43,17 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("duplicate scan request = %v", again)
 	}
 
+	// The status filter takes a comma-separated list.
+	if active := admin.must("GET", "/api/v1/orgs/acme/scans?status=queued,running", nil, 200); active["total"].(float64) != 1 {
+		t.Fatalf("active scans = %v, want 1", active["total"])
+	}
 	if n := h.runJobs(); n != 1 {
 		t.Fatalf("worker ran %d jobs, want 1", n)
 	}
+	if active := admin.must("GET", "/api/v1/orgs/acme/scans?status=queued,running", nil, 200); active["total"].(float64) != 0 {
+		t.Fatalf("active scans after run = %v, want 0", active["total"])
+	}
+	admin.must("GET", "/api/v1/orgs/acme/scans?status=bogus", nil, 422)
 	scan := admin.must("GET", "/api/v1/orgs/acme/scans/"+scanID, nil, 200)
 	if scan["status"] != "completed" || scan["commit_sha"] != h.gh.Repos[repoPlatform].Commit || scan["trigger"] != "manual" {
 		t.Fatalf("scan = %v", scan)

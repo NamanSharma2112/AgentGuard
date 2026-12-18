@@ -137,14 +137,13 @@ var scanStatuses = []string{"queued", "running", "completed", "failed", "cancell
 
 // GET /api/v1/orgs/{org}/scans?repository_id=&status=
 func (s *Server) handleListScans(w http.ResponseWriter, r *http.Request, o *OrgCtx) error {
-	f := store.ScanFilter{RepositoryID: r.URL.Query().Get("repository_id"), Status: r.URL.Query().Get("status"), Page: page(r)}
+	f := store.ScanFilter{RepositoryID: r.URL.Query().Get("repository_id"), Page: page(r)}
 	if f.RepositoryID != "" && !uuidLike(f.RepositoryID) {
 		return invalid("repository_id", "Invalid repository ID.")
 	}
-	if f.Status != "" {
-		if _, err := csv(r, "status", scanStatuses...); err != nil {
-			return err
-		}
+	var err error
+	if f.Statuses, err = csv(r, "status", scanStatuses...); err != nil {
+		return err
 	}
 	items, total, err := s.Store.ListScans(r.Context(), o.Org.ID, f)
 	if err != nil {

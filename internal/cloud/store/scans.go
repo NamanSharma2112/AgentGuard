@@ -124,19 +124,23 @@ func (s *Store) GetScan(ctx context.Context, orgID, id string) (*Scan, error) {
 // ScanFilter filters ListScans.
 type ScanFilter struct {
 	RepositoryID string
-	Status       string
+	Statuses     []string
 	Page         Page
 }
 
 // ListScans lists an organization's scans, newest first.
 func (s *Store) ListScans(ctx context.Context, orgID string, f ScanFilter) ([]Scan, int, error) {
-	where := ` WHERE s.org_id = $1 AND ($2 = '' OR s.repository_id::text = $2) AND ($3 = '' OR s.status = $3)`
+	statuses := f.Statuses
+	if statuses == nil {
+		statuses = []string{}
+	}
+	where := ` WHERE s.org_id = $1 AND ($2 = '' OR s.repository_id::text = $2) AND (cardinality($3::text[]) = 0 OR s.status = ANY($3::text[]))`
 	var total int
-	if err := s.db.QueryRow(ctx, `SELECT count(*) FROM scans s`+where, orgID, f.RepositoryID, f.Status).Scan(&total); err != nil {
+	if err := s.db.QueryRow(ctx, `SELECT count(*) FROM scans s`+where, orgID, f.RepositoryID, statuses).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	p := f.Page.clamp()
-	rows, err := s.db.Query(ctx, `SELECT `+scanCols+scanFrom+where+` ORDER BY s.created_at DESC LIMIT $4 OFFSET $5`, orgID, f.RepositoryID, f.Status, p.Limit, p.Offset)
+	rows, err := s.db.Query(ctx, `SELECT `+scanCols+scanFrom+where+` ORDER BY s.created_at DESC LIMIT $4 OFFSET $5`, orgID, f.RepositoryID, statuses, p.Limit, p.Offset)
 	if err != nil {
 		return nil, 0, err
 	}
