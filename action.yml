@@ -1,0 +1,190 @@
+name: AgentGuard
+description: >-
+  Scan AI coding-agent instruction and configuration files (AGENTS.md,
+  CLAUDE.md, SKILL.md, .mcp.json, Copilot and Cursor rules) for hidden text,
+  prompt injection, data exfiltration and risky MCP servers.
+author: AgentGuard contributors
+branding:
+  icon: shield
+  color: blue
+
+inputs:
+  path:
+    description: >-
+      Directory to scan, relative to the repository root. It must be inside
+      the checkout.
+    required: false
+    default: "."
+  scan-mode:
+    description: >-
+      "full" scans every agent file. "changed" scans only agent files the
+      pull request or push changed; if the changes cannot be determined, the
+      Action warns and scans every agent file.
+    required: false
+    default: full
+  fail-on:
+    description: >-
+      Fail the step if any finding is at or above this severity: critical,
+      high, medium, low, info or none.
+    required: false
+    default: high
+  config:
+    description: >-
+      Path of an AgentGuard configuration file, relative to the repository
+      root. For pull requests it is read from the base commit, so a pull
+      request cannot change the configuration that scans it.
+    required: false
+    default: ""
+  annotations:
+    description: Show findings as annotations on the workflow run and pull request ("true" or "false").
+    required: false
+    default: "true"
+  sarif-file:
+    description: >-
+      Where to write the SARIF report, relative to the repository root.
+      Default: a file in the runner's temporary directory.
+    required: false
+    default: ""
+  upload-sarif:
+    description: >-
+      Upload the SARIF report to GitHub code scanning ("true" or "false").
+      Needs the "security-events: write" permission. Skipped for pull
+      requests from forks, whose token cannot upload.
+    required: false
+    default: "false"
+  sarif-category:
+    description: Code-scanning category for the upload, to keep several AgentGuard runs apart.
+    required: false
+    default: agentguard
+  base:
+    description: >-
+      Commit ID or branch to compare with in changed mode. Default: the pull
+      request's base, or the commit before a push.
+    required: false
+    default: ""
+
+outputs:
+  result:
+    description: '"pass", "fail" (a finding reached fail-on) or "error" (the scan did not complete).'
+    value: ${{ steps.scan.outputs.result }}
+  exit-code:
+    description: 0 pass, 1 findings at or above fail-on, 2 invalid input or configuration, 3 scan error.
+    value: ${{ steps.scan.outputs.exit-code }}
+  scan-mode:
+    description: The scan mode used; "full" when a changed-files scan fell back.
+    value: ${{ steps.scan.outputs.scan-mode }}
+  files-discovered:
+    description: Agent files found (in changed mode, among the changed files).
+    value: ${{ steps.scan.outputs.files-discovered }}
+  files-scanned:
+    description: Agent files whose content was checked.
+    value: ${{ steps.scan.outputs.files-scanned }}
+  changed-files:
+    description: Files added or modified, of any kind (changed mode only).
+    value: ${{ steps.scan.outputs.changed-files }}
+  deleted-files:
+    description: Files deleted, of any kind (changed mode only); they are not scanned.
+    value: ${{ steps.scan.outputs.deleted-files }}
+  findings-total:
+    description: Total number of findings.
+    value: ${{ steps.scan.outputs.findings-total }}
+  findings-critical:
+    description: Critical findings.
+    value: ${{ steps.scan.outputs.findings-critical }}
+  findings-high:
+    description: High findings.
+    value: ${{ steps.scan.outputs.findings-high }}
+  findings-medium:
+    description: Medium findings.
+    value: ${{ steps.scan.outputs.findings-medium }}
+  findings-low:
+    description: Low findings.
+    value: ${{ steps.scan.outputs.findings-low }}
+  findings-info:
+    description: Informational findings.
+    value: ${{ steps.scan.outputs.findings-info }}
+  sarif-file:
+    description: Path of the SARIF report.
+    value: ${{ steps.scan.outputs.sarif-file }}
+
+runs:
+  using: composite
+  steps:
+    # AgentGuard is built from this Action's own source, at the version the
+    # workflow pinned, so there is no separate binary to download or trust.
+    - name: Set up Go for AgentGuard
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: ${{ github.action_path }}/go.mod
+        cache: false
+
+    # Inputs reach the scripts only through environment variables, never
+    # by ${{ }} substitution into the script, so no input value is parsed
+    # as shell syntax.
+    - name: Build AgentGuard
+      id: build
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      env:
+        AG_REF: ${{ github.action_ref }}
+        CGO_ENABLED: "0"
+        GOFLAGS: -mod=readonly
+        GOTOOLCHAIN: local
+      run: |
+        set -euo pipefail
+        version="action"
+        if [[ "$AG_REF" =~ ^[A-Za-z0-9._/-]{1,100}$ ]]; then version="$AG_REF"; fi
+        # Forward slashes work for both Go and Git Bash on Windows runners.
+        bin="${RUNNER_TEMP//\\//}/agentguard-action/agentguard-action$(go env GOEXE)"
+        go build -trimpath -o "$bin" \
+          -ldflags "-s -w -X github.com/NamanSharma2112/AgentGuard/internal/cli.version=$version" \
+          ./cmd/agentguard-action
+        echo "bin=$bin" >> "$GITHUB_OUTPUT"
+
+    # The step always succeeds so the SARIF upload can run after it; the
+    # last step fails the job with the scan's exit status.
+    - name: Run AgentGuard
+      id: scan
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        AGENTGUARD_BIN: ${{ steps.build.outputs.bin }}
+        AGENTGUARD_PATH: ${{ inputs.path }}
+        AGENTGUARD_SCAN_MODE: ${{ inputs.scan-mode }}
+        AGENTGUARD_FAIL_ON: ${{ inputs.fail-on }}
+        AGENTGUARD_CONFIG: ${{ inputs.config }}
+        AGENTGUARD_ANNOTATIONS: ${{ inputs.annotations }}
+        AGENTGUARD_SARIF_FILE: ${{ inputs.sarif-file }}
+        AGENTGUARD_BASE: ${{ inputs.base }}
+      run: |
+        "$AGENTGUARD_BIN" || true
+
+    - name: Note skipped SARIF upload
+      if: >-
+        inputs.upload-sarif == 'true' && steps.scan.outputs.sarif-file != '' &&
+        github.event.pull_request.head.repo.full_name != github.repository &&
+        github.event.pull_request != null
+      shell: bash
+      run: |
+        echo "::notice title=AgentGuard::SARIF upload skipped: pull requests from forks get a read-only token. Findings are shown as annotations and in the job summary."
+
+    - name: Upload SARIF to code scanning
+      if: >-
+        inputs.upload-sarif == 'true' && steps.scan.outputs.sarif-file != '' &&
+        (github.event.pull_request == null || github.event.pull_request.head.repo.full_name == github.repository)
+      uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+      with:
+        sarif_file: ${{ steps.scan.outputs.sarif-file }}
+        category: ${{ inputs.sarif-category }}
+
+    - name: AgentGuard result
+      shell: bash
+      env:
+        AG_EXIT: ${{ steps.scan.outputs.exit-code }}
+      run: |
+        case "$AG_EXIT" in
+          0) exit 0 ;;
+          1) echo "AgentGuard found issues at or above fail-on; see the annotations and job summary."; exit 1 ;;
+          2) echo "AgentGuard's inputs or configuration are invalid; see the 'Run AgentGuard' step."; exit 2 ;;
+          *) echo "AgentGuard could not complete the scan; see the 'Run AgentGuard' step."; exit 3 ;;
+        esac

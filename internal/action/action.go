@@ -160,10 +160,15 @@ func run(ctx context.Context, env getenv, stderr io.Writer) *Outcome {
 		return fail(ExitUsage, fmt.Errorf("invalid input:\n%w", err))
 	}
 	o.Inputs = in
+	o.Event, err = readEvent(env)
+	if err != nil {
+		o.Warnings = append(o.Warnings, err.Error())
+	}
 	cfg := config.Default()
 	if in.Config != "" {
-		if cfg, err = config.Load(in.Config); err != nil {
-			return fail(ExitUsage, fmt.Errorf("invalid configuration:\n%w", err))
+		var status int
+		if cfg, status, err = loadConfig(ctx, in, o); err != nil {
+			return fail(status, err)
 		}
 	}
 	if info, err := os.Stat(in.Root); err != nil || !info.IsDir() {
@@ -175,11 +180,6 @@ func run(ctx context.Context, env getenv, stderr io.Writer) *Outcome {
 	// anywhere on the runner, so the resolved root must stay inside it.
 	if err := rootInsideWorkspace(in); err != nil {
 		return fail(ExitError, err)
-	}
-
-	o.Event, err = readEvent(env)
-	if err != nil {
-		o.Warnings = append(o.Warnings, err.Error())
 	}
 
 	// In changed mode, a failure to list the changes falls back to a full
@@ -287,6 +287,73 @@ func writeSARIF(in *Inputs, r reporter.Report) error {
 		return fmt.Errorf("write SARIF report: %w", err)
 	}
 	return nil
+}
+
+// loadConfig loads the configuration file named by the config input.
+//
+// For pull requests and merge queues it reads the file as it is in the
+// base commit, from git, not from the checkout. The configuration decides
+// what is scanned, so a pull request must not be able to weaken the scan
+// of its own changes by editing it. Changes to the configuration take
+// effect once merged. A configuration that does not exist in the base
+// commit is not used: the built-in defaults apply, with a warning.
+//
+// For other events (a push, a schedule, a manual run) the checkout is the
+// trusted branch itself, and the file is read from it, inside the
+// workspace only.
+func loadConfig(ctx context.Context, in *Inputs, o *Outcome) (*config.Config, int, error) {
+	_, rel, _ := insideWorkspace(in.Workspace, in.Config)
+	if isPullRequestEvent(o.Event.Name) {
+		base := cmpOr(in.Base, o.Event.Base)
+		if base == "" {
+			return nil, ExitError, fmt.Errorf("configuration %q: the %s event has no base commit to read it from; "+
+				"AgentGuard does not read it from the pull request's own files", rel, o.Event.Name)
+		}
+		data, err := gitdiff.ReadFile(ctx, in.Workspace, base, rel, config.MaxConfigSize, gitdiff.Options{Fetch: true})
+		if errors.Is(err, gitdiff.ErrNotFound) {
+			o.Warnings = append(o.Warnings, fmt.Sprintf("configuration %q does not exist in the base commit, "+
+				"so the built-in defaults are used; a pull request cannot add or change the configuration that scans it", rel))
+			return config.Default(), ExitOK, nil
+		}
+		if err != nil {
+			return nil, ExitError, fmt.Errorf("read configuration %q from the base commit: %w", rel, err)
+		}
+		cfg, err := config.Parse(rel+" (base commit)", data)
+		if err != nil {
+			return nil, ExitUsage, fmt.Errorf("invalid configuration:\n%w", err)
+		}
+		return cfg, ExitOK, nil
+	}
+
+	root, err := os.OpenRoot(in.Workspace)
+	if err != nil {
+		return nil, ExitError, err
+	}
+	defer root.Close()
+	f, err := root.Open(filepath.FromSlash(rel))
+	if err != nil {
+		return nil, ExitUsage, fmt.Errorf("invalid configuration:\n%w", err)
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		return nil, ExitUsage, fmt.Errorf("invalid configuration: %q is not a regular file", rel)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, config.MaxConfigSize+1))
+	if err != nil {
+		return nil, ExitError, fmt.Errorf("read configuration %q: %w", rel, err)
+	}
+	if len(data) > config.MaxConfigSize {
+		return nil, ExitUsage, fmt.Errorf("invalid configuration: %q is larger than %d bytes", rel, config.MaxConfigSize)
+	}
+	cfg, err := config.Parse(rel, data)
+	if err != nil {
+		return nil, ExitUsage, fmt.Errorf("invalid configuration:\n%w", err)
+	}
+	return cfg, ExitOK, nil
+}
+
+func isPullRequestEvent(name string) bool {
+	return name == "pull_request" || name == "pull_request_target" || name == "merge_group"
 }
 
 // rootInsideWorkspace checks that the scan root, with symbolic links

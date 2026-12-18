@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Check formatting
+        if: runner.os == 'Linux'
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - run: go vet ./...
+      - run: go test ./...
+      - name: Race detector
+        if: runner.os == 'Linux'
+        run: go test -race ./...
+
+  sarif-schema:
+    name: SARIF schema validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Write SARIF reports for every fixture
+        run: |
+          set -euo pipefail
+          go build -o "$RUNNER_TEMP/agentguard" ./cmd/agentguard
+          mkdir -p "$RUNNER_TEMP/sarif"
+          for dir in testdata/clean testdata/suspicious/* examples/sample-repo testdata; do
+            "$RUNNER_TEMP/agentguard" scan "$dir" --format sarif > "$RUNNER_TEMP/sarif/$(echo "$dir" | tr / _).sarif"
+          done
+      - name: Download the SARIF 2.1.0 schema
+        run: |
+          set -euo pipefail
+          curl -sSfL -o "$RUNNER_TEMP/sarif-schema-2.1.0.json" \
+            https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json
+          echo "c3b4bb2d6093897483348925aaa73af03b3e3f4bd4ca38cef26dcb4212a2682e  $RUNNER_TEMP/sarif-schema-2.1.0.json" | sha256sum -c -
+      - name: Validate
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet 'jsonschema==4.26.0'
+          "$RUNNER_TEMP/venv/bin/python" -I scripts/validate-sarif.py "$RUNNER_TEMP/sarif-schema-2.1.0.json" "$RUNNER_TEMP"/sarif/*.sarif

@@ -17,12 +17,14 @@ package gitdiff
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -80,36 +82,14 @@ type Options struct {
 // so a caller can fall back to scanning everything instead of quietly
 // scanning less.
 func Detect(ctx context.Context, dir, base string, opts Options) (*Changes, error) {
-	base = strings.TrimSpace(base)
-	switch {
-	case base == "" || zeroID.MatchString(base):
-		return nil, ErrNoBase
-	case commitID.MatchString(base):
-	case refName.MatchString(base) && !strings.Contains(base, ".."):
-	default:
-		return nil, fmt.Errorf("invalid base %q: want a commit ID or a branch name", base)
+	g := newRunner(dir, opts)
+	baseID, err := g.base(ctx, base, opts.Fetch)
+	if err != nil {
+		return nil, err
 	}
-	g := runner{git: opts.Git, dir: dir}
-	if g.git == "" {
-		g.git = "git"
-	}
-
 	head, err := g.resolve(ctx, "HEAD")
 	if err != nil {
 		return nil, fmt.Errorf("find the checked-out commit: %w", err)
-	}
-	baseID, err := g.resolve(ctx, base)
-	if err != nil && opts.Fetch && commitID.MatchString(base) {
-		// Shallow checkouts hold only the checked-out commit. Fetch just
-		// the base commit, without its history.
-		if _, ferr := g.run(ctx, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules",
-			"--depth=1", "origin", base); ferr != nil {
-			return nil, fmt.Errorf("base commit %s is not in the checkout and could not be fetched: %w", base, ferr)
-		}
-		baseID, err = g.resolve(ctx, base)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("find base commit %q: %w", base, err)
 	}
 
 	// --no-renames: a rename is reported as a deletion and an addition, so
@@ -127,6 +107,68 @@ func Detect(ctx context.Context, dir, base string, opts Options) (*Changes, erro
 	}
 	c.Base, c.Head = baseID, head
 	return c, nil
+}
+
+// ErrNotFound means a file does not exist at the commit asked for.
+var ErrNotFound = errors.New("file not found at that commit")
+
+// ReadFile returns the content of the file at path, relative to dir, as
+// it is at the commit base (a commit ID or plain ref name, fetched if
+// opts.Fetch is set and it is missing). It reads git's stored copy, not
+// the checkout, so a pull request cannot change what it returns. It fails
+// if the file is larger than limit bytes or is not a regular file.
+func ReadFile(ctx context.Context, dir, base, path string, limit int, opts Options) ([]byte, error) {
+	if path == "" || strings.HasPrefix(path, "/") || slices.Contains(strings.Split(path, "/"), "..") || strings.ContainsRune(path, 0) {
+		return nil, fmt.Errorf("invalid path %q", path)
+	}
+	g := newRunner(dir, opts)
+	baseID, err := g.base(ctx, base, opts.Fetch)
+	if err != nil {
+		return nil, err
+	}
+	// "REV:./PATH" names PATH relative to the working directory.
+	object := baseID + ":./" + path
+	out, err := g.run(ctx, "cat-file", "-t", object)
+	if err != nil {
+		return nil, fmt.Errorf("%s at %s: %w", path, short(baseID), ErrNotFound)
+	}
+	if t := strings.TrimSpace(string(out)); t != "blob" {
+		return nil, fmt.Errorf("%s at %s is a %s, not a file", path, short(baseID), t)
+	}
+	g.limit = limit
+	data, err := g.run(ctx, "cat-file", "blob", object)
+	if err != nil {
+		return nil, fmt.Errorf("read %s at %s: %w", path, short(baseID), err)
+	}
+	return data, nil
+}
+
+// base validates base and returns the full commit ID it names, fetching
+// the commit from origin first if fetch is set and it is missing.
+func (g runner) base(ctx context.Context, base string, fetch bool) (string, error) {
+	base = strings.TrimSpace(base)
+	switch {
+	case base == "" || zeroID.MatchString(base):
+		return "", ErrNoBase
+	case commitID.MatchString(base):
+	case refName.MatchString(base) && !strings.Contains(base, ".."):
+	default:
+		return "", fmt.Errorf("invalid base %q: want a commit ID or a branch name", base)
+	}
+	id, err := g.resolve(ctx, base)
+	if err != nil && fetch && commitID.MatchString(base) {
+		// Shallow checkouts hold only the checked-out commit. Fetch just
+		// the base commit, without its history.
+		if _, ferr := g.run(ctx, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules",
+			"--depth=1", "origin", base); ferr != nil {
+			return "", fmt.Errorf("base commit %s is not in the checkout and could not be fetched: %w", base, ferr)
+		}
+		id, err = g.resolve(ctx, base)
+	}
+	if err != nil {
+		return "", fmt.Errorf("find base commit %q: %w", base, err)
+	}
+	return id, nil
 }
 
 // parseNameStatus reads the output of "git diff --name-status -z
@@ -164,6 +206,15 @@ func parseNameStatus(out []byte) (*Changes, error) {
 // runner runs git in one directory.
 type runner struct {
 	git, dir string
+	limit    int // largest output accepted; 0 means maxOutput
+}
+
+func newRunner(dir string, opts Options) runner {
+	g := runner{git: opts.Git, dir: dir}
+	if g.git == "" {
+		g.git = "git"
+	}
+	return g
 }
 
 // resolve returns the full commit ID that rev names.
@@ -199,11 +250,11 @@ func (g runner) run(ctx context.Context, args ...string) ([]byte, error) {
 		"LC_ALL=C",              // messages that do not depend on the locale
 	)
 	var stdout, stderr limitedBuffer
-	stdout.limit, stderr.limit = maxOutput, 4096
+	stdout.limit, stderr.limit = cmp.Or(g.limit, maxOutput), 4096
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
 	if stdout.overflow {
-		return nil, fmt.Errorf("git %s: output larger than %d MiB", args[0], maxOutput>>20)
+		return nil, fmt.Errorf("git %s: output larger than %d bytes", args[0], stdout.limit)
 	}
 	if err != nil {
 		msg := strings.TrimSpace(stderr.String())
@@ -216,22 +267,28 @@ func (g runner) run(ctx context.Context, args ...string) ([]byte, error) {
 }
 
 // limitedBuffer keeps at most limit bytes and records whether more came.
+// The buffer is a named field, not embedded: an embedded bytes.Buffer
+// would bring its ReadFrom method along, and io.Copy (which os/exec uses)
+// would call that instead of Write, bypassing the limit.
 type limitedBuffer struct {
-	bytes.Buffer
+	buf      bytes.Buffer
 	limit    int
 	overflow bool
 }
 
 func (b *limitedBuffer) Write(p []byte) (int, error) {
-	if room := b.limit - b.Len(); len(p) > room {
+	if room := b.limit - b.buf.Len(); len(p) > room {
 		b.overflow = true
 		if room > 0 {
-			b.Buffer.Write(p[:room])
+			b.buf.Write(p[:room])
 		}
 		return len(p), nil // keep draining so git does not block
 	}
-	return b.Buffer.Write(p)
+	return b.buf.Write(p)
 }
+
+func (b *limitedBuffer) Bytes() []byte  { return b.buf.Bytes() }
+func (b *limitedBuffer) String() string { return b.buf.String() }
 
 func firstLine(s string) string {
 	if i := strings.IndexByte(s, '\n'); i >= 0 {

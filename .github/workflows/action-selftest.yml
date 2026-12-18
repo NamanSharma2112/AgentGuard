@@ -1,0 +1,155 @@
+# Runs this repository's own GitHub Action (uses: ./) against the fixtures
+# in testdata and examples, and checks its outputs and exit statuses. The
+# fixtures are inert text written to look malicious; nothing in them runs.
+name: Action self-test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fixtures:
+    name: Fixtures (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Scan suspicious fixtures without failing
+        id: suspicious
+        uses: ./
+        with:
+          path: testdata/suspicious
+          fail-on: none
+          annotations: "false"
+
+      - name: Check outputs
+        shell: bash
+        env:
+          RESULT: ${{ steps.suspicious.outputs.result }}
+          EXIT_CODE: ${{ steps.suspicious.outputs.exit-code }}
+          TOTAL: ${{ steps.suspicious.outputs.findings-total }}
+          HIGH: ${{ steps.suspicious.outputs.findings-high }}
+          SCANNED: ${{ steps.suspicious.outputs.files-scanned }}
+          MODE: ${{ steps.suspicious.outputs.scan-mode }}
+          SARIF: ${{ steps.suspicious.outputs.sarif-file }}
+        run: |
+          set -euo pipefail
+          echo "result=$RESULT exit=$EXIT_CODE total=$TOTAL high=$HIGH scanned=$SCANNED mode=$MODE sarif=$SARIF"
+          [ "$RESULT" = pass ] && [ "$EXIT_CODE" = 0 ] && [ "$MODE" = full ]
+          [ "$TOTAL" -gt 0 ] && [ "$HIGH" -gt 0 ] && [ "$SCANNED" -gt 0 ]
+          test -s "$SARIF"
+
+      - name: Gate on high findings (expected to fail)
+        id: gate
+        continue-on-error: true
+        uses: ./
+        with:
+          path: examples/sample-repo
+          fail-on: high
+
+      - name: Check the gate failed for findings
+        shell: bash
+        env:
+          OUTCOME: ${{ steps.gate.outcome }}
+          RESULT: ${{ steps.gate.outputs.result }}
+          EXIT_CODE: ${{ steps.gate.outputs.exit-code }}
+        run: |
+          echo "outcome=$OUTCOME result=$RESULT exit=$EXIT_CODE"
+          [ "$OUTCOME" = failure ] && [ "$RESULT" = fail ] && [ "$EXIT_CODE" = 1 ]
+
+      - name: Scan clean fixtures
+        id: clean
+        uses: ./
+        with:
+          path: testdata/clean
+          fail-on: info
+
+      - name: Check clean result
+        shell: bash
+        env:
+          RESULT: ${{ steps.clean.outputs.result }}
+          TOTAL: ${{ steps.clean.outputs.findings-total }}
+        run: '[ "$RESULT" = pass ] && [ "$TOTAL" = 0 ]'
+
+      - name: Invalid input (expected to fail)
+        id: invalid
+        continue-on-error: true
+        uses: ./
+        with:
+          scan-mode: sometimes
+
+      - name: Check invalid input is a usage error
+        shell: bash
+        env:
+          OUTCOME: ${{ steps.invalid.outcome }}
+          RESULT: ${{ steps.invalid.outputs.result }}
+          EXIT_CODE: ${{ steps.invalid.outputs.exit-code }}
+        run: |
+          echo "outcome=$OUTCOME result=$RESULT exit=$EXIT_CODE"
+          [ "$OUTCOME" = failure ] && [ "$RESULT" = error ] && [ "$EXIT_CODE" = 2 ]
+
+  changed-files:
+    name: Changed-files scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Scan the files this push or pull request changed
+        id: changed
+        uses: ./
+        with:
+          scan-mode: changed
+          fail-on: none
+      - name: Report
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          MODE: ${{ steps.changed.outputs.scan-mode }}
+          CHANGED: ${{ steps.changed.outputs.changed-files }}
+          DELETED: ${{ steps.changed.outputs.deleted-files }}
+          SCANNED: ${{ steps.changed.outputs.files-scanned }}
+        run: |
+          set -euo pipefail
+          echo "event=$EVENT mode=$MODE changed=$CHANGED deleted=$DELETED scanned=$SCANNED"
+          # A pull request, or a push to an existing branch, has a base to
+          # compare with; a manual run or a new branch falls back to full.
+          if [ "$EVENT" = pull_request ] || { [ "$EVENT" = push ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; }; then
+            [ "$MODE" = changed ]
+          else
+            [ "$MODE" = full ]
+          fi
+
+  code-scanning:
+    name: Code scanning upload
+    # Uploads go to this repository's Security tab, so only from pushes
+    # and manual runs here, not from pull requests or forks.
+    if: github.event_name != 'pull_request' && github.repository == 'NamanSharma2112/AgentGuard'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Scan the sample repository and upload SARIF
+        id: scan
+        uses: ./
+        with:
+          path: examples/sample-repo
+          fail-on: none
+          annotations: "false"
+          upload-sarif: "true"
+          sarif-category: agentguard-selftest

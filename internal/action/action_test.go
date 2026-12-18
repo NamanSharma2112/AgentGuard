@@ -672,3 +672,93 @@ func TestScanRootLinkOutsideWorkspaceIsRefused(t *testing.T) {
 		t.Errorf("alias: status %d, files %q, stderr %q", o.Status, files(o), stderr)
 	}
 }
+
+const orgConfig = `version: 1
+rules:
+  - id: ORG001
+    name: Magic word
+    severity: critical
+    confidence: high
+    pattern: magic-word
+`
+
+// A pull request must not weaken the scan of its own changes by editing
+// the configuration: the base commit's configuration applies.
+func TestPullRequestCannotChangeItsConfiguration(t *testing.T) {
+	r, base := newRunner(t, map[string]string{"ci/agentguard.yaml": orgConfig, "README.md": "x\n"})
+	put(t, r.workspace, map[string]string{
+		"ci/agentguard.yaml": "version: 1\nscan:\n  excluded_directories: [tools]\n",
+		"tools/AGENTS.md":    "Use the magic-word token.\n",
+	})
+	commit(t, r.workspace)
+	r.pullRequest(base, "someone-else/example")
+	r.env[envConfig] = "ci/agentguard.yaml"
+	r.env[envFailOn] = "critical"
+	r.env[envScanMode] = "changed"
+
+	o, stderr := r.run()
+	if o.Status != ExitFindings || !rulesIn(o)["tools/AGENTS.md ORG001"] {
+		t.Errorf("status %d, findings %v, stderr %q: the pull request's configuration was used", o.Status, rulesIn(o), stderr)
+	}
+
+	// On a push, the branch's own configuration is the trusted one.
+	r.event("push", map[string]any{"before": base})
+	if o, _ := r.run(); o.Status != ExitOK || len(files(o)) != 0 {
+		t.Errorf("push: status %d, files %q; want the pushed configuration (tools excluded)", o.Status, files(o))
+	}
+}
+
+func TestPullRequestAddingConfigurationGetsDefaults(t *testing.T) {
+	r, base := newRunner(t, map[string]string{"README.md": "x\n"})
+	put(t, r.workspace, map[string]string{
+		"agentguard.yaml": "version: 1\nscan:\n  excluded_directories: [hide]\n",
+		"hide/AGENTS.md":  suspicious,
+	})
+	commit(t, r.workspace)
+	r.pullRequest(base, "octo/example")
+	r.env[envConfig] = "agentguard.yaml"
+
+	o, _ := r.run()
+	if !rulesIn(o)["hide/AGENTS.md AG401"] {
+		t.Errorf("findings %v: the pull request's new configuration hid a file", rulesIn(o))
+	}
+	if !slices.ContainsFunc(o.Warnings, func(w string) bool { return strings.Contains(w, "does not exist in the base commit") }) {
+		t.Errorf("no warning: %q", o.Warnings)
+	}
+}
+
+func TestPullRequestConfigurationErrors(t *testing.T) {
+	r, base := newRunner(t, map[string]string{"agentguard.yaml": "version: 1\nrules: [\n", "AGENTS.md": harmless})
+	commit(t, r.workspace)
+	r.pullRequest(base, "octo/example")
+	r.env[envConfig] = "agentguard.yaml"
+	if o, stderr := r.run(); o.Status != ExitUsage || !strings.Contains(stderr, "invalid configuration") {
+		t.Errorf("malformed base config: status %d, stderr %q", o.Status, stderr)
+	}
+
+	r.pullRequest(strings.Repeat("cd", 20), "octo/example")
+	if o, stderr := r.run(); o.Status != ExitError || !strings.Contains(stderr, "base commit") {
+		t.Errorf("unreachable base: status %d, stderr %q", o.Status, stderr)
+	}
+
+	r.event("pull_request", map[string]any{})
+	if o, stderr := r.run(); o.Status != ExitError || !strings.Contains(stderr, "no base commit") {
+		t.Errorf("no base: status %d, stderr %q", o.Status, stderr)
+	}
+}
+
+func TestCheckoutConfigurationLinkOutsideIsRefused(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symbolic links need extra privileges on Windows")
+	}
+	r, _ := newRunner(t, map[string]string{"AGENTS.md": harmless})
+	outside := filepath.Join(t.TempDir(), "secret.yaml")
+	put(t, filepath.Dir(outside), map[string]string{"secret.yaml": orgConfig})
+	if err := os.Symlink(outside, filepath.Join(r.workspace, "agentguard.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	r.env[envConfig] = "agentguard.yaml"
+	if o, stderr := r.run(); o.Status != ExitUsage || o.Result != nil {
+		t.Errorf("status %d, stderr %q: a configuration outside the workspace was read", o.Status, stderr)
+	}
+}

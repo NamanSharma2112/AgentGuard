@@ -3,6 +3,7 @@ package gitdiff
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -126,13 +127,14 @@ func TestDetectUnusualFileNames(t *testing.T) {
 	base := commit(t, dir, "empty base")
 	names := []string{
 		"with space/AGENTS.md",
-		"quote\"and'apostrophe/AGENTS.md",
+		"apostrophe's/AGENTS.md",
 		"日本語/CLAUDE.md",
 		"-leading-dash/AGENTS.md",
-		"tab\there/AGENTS.md",
 	}
 	if runtime.GOOS != "windows" {
-		names = append(names, "new\nline/AGENTS.md", "back\\slash/AGENTS.md")
+		// Characters Windows does not allow in file names.
+		names = append(names, "new\nline/AGENTS.md", "back\\slash/AGENTS.md",
+			"quote\"d/AGENTS.md", "tab\there/AGENTS.md")
 	}
 	files := map[string]string{}
 	for _, n := range names {
@@ -286,6 +288,17 @@ func TestParseNameStatus(t *testing.T) {
 	}
 }
 
+func TestLimitedBufferThroughCopy(t *testing.T) {
+	b := limitedBuffer{limit: 4}
+	if _, ok := any(&b).(io.ReaderFrom); ok {
+		t.Fatal("limitedBuffer implements io.ReaderFrom, so io.Copy would bypass Write")
+	}
+	io.Copy(&b, strings.NewReader("abcdefgh"))
+	if b.String() != "abcd" || !b.overflow {
+		t.Errorf("got %q, overflow %v", b.String(), b.overflow)
+	}
+}
+
 func TestLimitedBuffer(t *testing.T) {
 	b := limitedBuffer{limit: 4}
 	b.Write([]byte("ab"))
@@ -294,5 +307,40 @@ func TestLimitedBuffer(t *testing.T) {
 	}
 	if b.String() != "abcd" || !b.overflow {
 		t.Errorf("got %q, overflow %v", b.String(), b.overflow)
+	}
+}
+
+func TestReadFile(t *testing.T) {
+	dir := newRepo(t)
+	put(t, dir, map[string]string{"ci/config.yaml": "base version\n", "big.txt": strings.Repeat("x", 100)})
+	base := commit(t, dir, "base")
+	put(t, dir, map[string]string{"ci/config.yaml": "pull request version\n", "ci/new.yaml": "new\n"})
+	commit(t, dir, "head")
+
+	ctx := context.Background()
+	data, err := ReadFile(ctx, dir, base, "ci/config.yaml", 1000, Options{})
+	if err != nil || string(data) != "base version\n" {
+		t.Errorf("got %q, %v; want the base commit's copy", data, err)
+	}
+	data, err = ReadFile(ctx, filepath.Join(dir, "ci"), base, "config.yaml", 1000, Options{})
+	if err != nil || string(data) != "base version\n" {
+		t.Errorf("relative to a subdirectory: %q, %v", data, err)
+	}
+	if _, err := ReadFile(ctx, dir, base, "ci/new.yaml", 1000, Options{}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("file added later: %v, want ErrNotFound", err)
+	}
+	if _, err := ReadFile(ctx, dir, base, "ci", 1000, Options{}); err == nil || errors.Is(err, ErrNotFound) {
+		t.Errorf("directory: %v, want a not-a-file error", err)
+	}
+	if d, err := ReadFile(ctx, dir, base, "big.txt", 10, Options{}); err == nil {
+		t.Errorf("no error for a file over the limit: %q", d)
+	}
+	for _, bad := range []string{"", "/etc/passwd", "../x", "a/../../x", "a\x00b"} {
+		if _, err := ReadFile(ctx, dir, base, bad, 1000, Options{}); err == nil || !strings.Contains(err.Error(), "invalid path") {
+			t.Errorf("path %q: %v", bad, err)
+		}
+	}
+	if _, err := ReadFile(ctx, dir, "--output=x", "ci/config.yaml", 1000, Options{}); err == nil {
+		t.Error("unsafe base accepted")
 	}
 }
