@@ -2,11 +2,11 @@
 #
 #   make build              build ./agentguard for this machine
 #   make check              gofmt, go vet, tests and the race detector
-#   make dist VERSION=0.1.0 cross-compile release binaries into dist/
+#   make dist VERSION=1.0.0 cross-compile release binaries into dist/
 #
 # The version is embedded at link time; "agentguard version" prints it.
 
-VERSION   ?= 0.1.0
+VERSION   ?= 1.0.0
 MODULE    := github.com/NamanSharma2112/AgentGuard
 # -s -w drop debug symbols (smaller binaries); -X sets the version string.
 LDFLAGS   := -s -w -X $(MODULE)/internal/cli.version=$(VERSION)

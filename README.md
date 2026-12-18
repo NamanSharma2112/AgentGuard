@@ -139,15 +139,15 @@ If PowerShell blocks the script, run
 
 ### Release binaries
 
-`make dist VERSION=0.1.0` (or `.\scripts\build.ps1 -Target dist -Version 0.1.0`)
+`make dist VERSION=1.0.0` (or `.\scripts\build.ps1 -Target dist -Version 1.0.0`)
 cross-compiles static binaries into `dist/`:
 
 ```
-agentguard-0.1.0-windows-amd64.exe
-agentguard-0.1.0-linux-amd64
-agentguard-0.1.0-linux-arm64
-agentguard-0.1.0-darwin-amd64
-agentguard-0.1.0-darwin-arm64
+agentguard-1.0.0-windows-amd64.exe
+agentguard-1.0.0-linux-amd64
+agentguard-1.0.0-linux-arm64
+agentguard-1.0.0-darwin-amd64
+agentguard-1.0.0-darwin-arm64
 SHA256SUMS
 ```
 
@@ -254,7 +254,7 @@ else; errors go to standard error.
 {
   "schema_version": 1,
   "tool": "agentguard",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "repository": "sample-repo",
   "summary": {
     "files_discovered": 6,
