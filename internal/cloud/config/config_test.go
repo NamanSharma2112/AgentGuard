@@ -96,3 +96,15 @@ func TestLeaseMustExceedTimeout(t *testing.T) {
 		t.Fatalf("lease shorter than timeout accepted: %v", err)
 	}
 }
+
+func TestTrustProxyHeaders(t *testing.T) {
+	c, err := LoadFrom(env(base()))
+	if err != nil || c.TrustProxyHeaders {
+		t.Fatalf("TrustProxyHeaders defaults to %v (err %v), want false", c.TrustProxyHeaders, err)
+	}
+	m := base()
+	m["TRUST_PROXY_HEADERS"] = "true"
+	if c, err = LoadFrom(env(m)); err != nil || !c.TrustProxyHeaders {
+		t.Fatalf("TRUST_PROXY_HEADERS=true not applied (err %v)", err)
+	}
+}

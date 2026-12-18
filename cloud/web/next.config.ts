@@ -2,7 +2,7 @@ import type { NextConfig } from "next";
 
 // The browser only ever talks to this origin. /api is proxied to the Go
 // API, so session cookies are first-party and no CORS is needed. API_URL
-// is read on the server only; it never reaches the browser bundle.
+// is read at build time on the server only; it never reaches the browser.
 const apiURL = process.env.API_URL ?? "http://localhost:8080";
 
 const production = process.env.NODE_ENV === "production";
@@ -22,6 +22,8 @@ const csp = [
 ].join("; ");
 
 const config: NextConfig = {
+  // The container image runs the standalone server (cloud/web/Dockerfile).
+  output: process.env.BUILD_STANDALONE ? "standalone" : undefined,
   poweredByHeader: false,
   reactStrictMode: true,
   async rewrites() {

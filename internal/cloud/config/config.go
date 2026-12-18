@@ -115,6 +115,7 @@ func LoadFrom(getenv func(string) string) (*Config, error) {
 		LogLevel:             l.str("LOG_LEVEL", "info"),
 		SessionTTL:           l.duration("SESSION_TTL", 7*24*time.Hour),
 		DevLogin:             l.boolean("AGENTGUARD_DEV_LOGIN", false),
+		TrustProxyHeaders:    l.boolean("TRUST_PROXY_HEADERS", false),
 		BillingProvider:      l.str("BILLING_PROVIDER", "none"),
 		BillingWebhookSecret: l.str("BILLING_WEBHOOK_SECRET", ""),
 		EmailProvider:        l.str("EMAIL_PROVIDER", "none"),

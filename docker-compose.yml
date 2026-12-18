@@ -1,0 +1,72 @@
+# AgentGuard Cloud for local development and evaluation.
+#
+#   cp .env.example .env   # fill in ENCRYPTION_KEY and the GitHub App settings
+#   mkdir -p secrets && cp /path/to/app-private-key.pem secrets/github-app.pem
+#   docker compose up --build
+#
+# In .env set GITHUB_APP_PRIVATE_KEY_FILE=/run/agentguard/github-app.pem.
+# To develop without a GitHub App, run only Postgres from this file and use
+# scripts/cloud-dev.sh with the mock GitHub (docs/local-development.md).
+# This file is not a production deployment (docs/deployment.md).
+name: agentguard-cloud
+
+x-go-service: &go-service
+  build:
+    context: .
+    dockerfile: cloud/Dockerfile
+  env_file: .env
+  restart: unless-stopped
+  depends_on:
+    postgres:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: agentguard
+      POSTGRES_PASSWORD: agentguard
+      POSTGRES_DB: agentguard
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agentguard"]
+      interval: 2s
+      retries: 30
+
+  api:
+    <<: *go-service
+    build:
+      context: .
+      dockerfile: cloud/Dockerfile
+      args: { CMD: agentguard-cloud-api }
+    environment:
+      DATABASE_URL: postgres://agentguard:agentguard@postgres:5432/agentguard?sslmode=disable
+      AUTO_MIGRATE: "true"
+      HTTP_ADDR: ":8080"
+    volumes: ["./secrets:/run/agentguard:ro"]
+    ports: ["127.0.0.1:8080:8080"]
+
+  worker:
+    <<: *go-service
+    build:
+      context: .
+      dockerfile: cloud/Dockerfile
+      args: { CMD: agentguard-cloud-worker }
+    environment:
+      DATABASE_URL: postgres://agentguard:agentguard@postgres:5432/agentguard?sslmode=disable
+    volumes: ["./secrets:/run/agentguard:ro"]
+    depends_on:
+      api:
+        condition: service_started
+
+  web:
+    build:
+      context: cloud/web
+      args: { API_URL: "http://api:8080" }
+    restart: unless-stopped
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on: [api]
+
+volumes:
+  pgdata:

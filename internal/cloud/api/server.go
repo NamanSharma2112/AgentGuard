@@ -122,7 +122,7 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, store.ErrConflict):
 		apiErr = errorf(http.StatusConflict, "conflict", "That already exists.")
 	case errors.As(err, &limitErr):
-		apiErr = &Error{Status: http.StatusPaymentRequired, Code: "plan_limit", Message: limitErr.Error(),
+		apiErr = &Error{Status: http.StatusPaymentRequired, Code: "plan_limit", Message: sentence(limitErr.Error()),
 			Details: map[string]any{"limit": limitErr.Limit, "max": limitErr.Max, "current": limitErr.Current, "plan": limitErr.PlanID}}
 	case errors.As(err, &featErr):
 		apiErr = &Error{Status: http.StatusPaymentRequired, Code: "plan_feature", Message: featErr.Error(),
@@ -493,4 +493,12 @@ func (s *Server) public(h handlerFunc) http.HandlerFunc {
 			s.fail(w, r, err)
 		}
 	}
+}
+
+// sentence capitalizes a Go error string for display.
+func sentence(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }

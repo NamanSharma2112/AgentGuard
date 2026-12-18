@@ -62,3 +62,39 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --quiet 'jsonschema==4.26.0'
           "$RUNNER_TEMP/venv/bin/python" -I scripts/validate-sarif.py "$RUNNER_TEMP/sarif-schema-2.1.0.json" "$RUNNER_TEMP"/sarif/*.sarif
+
+  cloud:
+    name: AgentGuard Cloud
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: agentguard
+          POSTGRES_PASSWORD: agentguard
+          POSTGRES_DB: agentguard_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U agentguard"
+          --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      AGENTGUARD_TEST_DATABASE_URL: postgres://agentguard:agentguard@localhost:5432/agentguard_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Go tests with PostgreSQL
+        run: go test -race ./internal/cloud/... ./cmd/...
+      # The runner's preinstalled Node.js (20.9+) is enough for the dashboard.
+      - name: Dashboard lint, type check, tests and build
+        working-directory: cloud/web
+        run: |
+          node --version
+          npm ci --ignore-scripts
+          npm run lint
+          npm run typecheck
+          npm test
+          npm run build
