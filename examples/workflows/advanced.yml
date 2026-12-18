@@ -1,0 +1,48 @@
+# Advanced AgentGuard workflow:
+# - pull requests: scan only the agent files the pull request changes;
+# - pushes to main and a weekly schedule: scan everything;
+# - upload results to GitHub code scanning (Security tab);
+# - use the outputs in a later step.
+# Copy to .github/workflows/agentguard.yml.
+name: AgentGuard
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 3 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  agentguard:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write   # for upload-sarif
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Run AgentGuard
+        id: agentguard
+        uses: NamanSharma2112/AgentGuard@v1
+        with:
+          scan-mode: ${{ github.event_name == 'pull_request' && 'changed' || 'full' }}
+          fail-on: medium
+          upload-sarif: "true"
+
+      - name: Report
+        if: always()
+        shell: bash
+        env:
+          RESULT: ${{ steps.agentguard.outputs.result }}
+          MODE: ${{ steps.agentguard.outputs.scan-mode }}
+          SCANNED: ${{ steps.agentguard.outputs.files-scanned }}
+          TOTAL: ${{ steps.agentguard.outputs.findings-total }}
+          HIGH: ${{ steps.agentguard.outputs.findings-high }}
+        run: |
+          echo "AgentGuard: $RESULT ($MODE scan, $SCANNED files, $TOTAL findings, $HIGH high)"

@@ -1,9 +1,9 @@
 # AgentGuard
 
-AgentGuard is a command-line security scanner for the files that AI coding
-agents read as instructions or configuration: `AGENTS.md`, `CLAUDE.md`,
-`SKILL.md`, `.mcp.json`, GitHub Copilot instructions and Cursor or Claude
-rules. It looks for hidden text, prompt injection, credential exfiltration,
+AgentGuard is a security scanner, as a command line and a GitHub Action,
+for the files that AI coding agents read as instructions or configuration:
+`AGENTS.md`, `CLAUDE.md`, `SKILL.md`, `.mcp.json`, GitHub Copilot
+instructions and Cursor or Claude rules. It looks for hidden text, prompt injection, credential exfiltration,
 dangerous commands and risky MCP server settings, and reports each finding
 with its file, line and column.
 
@@ -24,6 +24,7 @@ scans, and it never contacts the services a configuration names.
 - [Usage](#usage)
 - [Example report](#example-report)
 - [JSON reports](#json-reports)
+- [GitHub Action](#github-action)
 - [Custom rules](#custom-rules)
 - [Severity and confidence](#severity-and-confidence)
 - [Known limitations](#known-limitations)
@@ -96,8 +97,12 @@ followed; a link with an agent file's name is reported instead (AG005).
   sent to your terminal.
 - **Custom rules** as regular expressions in a YAML file, validated and
   cost-limited before they run.
-- **CI-friendly.** JSON output and an exit status that separates "findings
-  above the threshold" from "the scan failed".
+- **CI-friendly.** JSON and SARIF 2.1.0 output, and an exit status that
+  separates "findings above the threshold" from "the scan failed".
+- **GitHub Action.** Scans pull requests (all agent files, or only the ones
+  a pull request changes), annotates findings, writes a job summary and
+  outputs, and can upload results to GitHub code scanning. See
+  [GitHub Action](#github-action).
 - **No network access, no code execution.** A test fails the build if the
   binary ever depends on Go's process-execution or networking packages.
 - **One static binary** for Windows, Linux and macOS, with one dependency
@@ -280,6 +285,41 @@ else; errors go to standard error.
 The [JSON report reference](docs/json-report.md) describes every field and
 the schema's compatibility promise.
 
+## GitHub Action
+
+```yaml
+name: AgentGuard
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  agentguard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: NamanSharma2112/AgentGuard@v1
+        with:
+          fail-on: high          # critical, high, medium, low, info or none
+          scan-mode: changed     # or full (default)
+          # upload-sarif: "true" # needs permissions: security-events: write
+```
+
+The Action runs the same scanner as the command line. Findings appear as
+pull request annotations and in the job summary, and the step's outputs give
+the counts. For pull requests, a configuration file is read from the base
+commit, so a pull request cannot weaken the rules that check it. See the
+[GitHub Action guide](docs/github-action.md) for every input and output,
+code scanning, fork pull requests, limitations and troubleshooting, and
+[`examples/workflows`](examples/workflows) for ready-made workflows.
+
 ## Custom rules
 
 Teams can add their own patterns in a YAML file and pass it with `--config`:
@@ -407,7 +447,10 @@ public issue.
 - [Architecture](docs/architecture.md)
 - [Rule catalog](docs/rules.md)
 - [Configuration reference](docs/configuration.md)
+- [GitHub Action](docs/github-action.md)
 - [SARIF reports](docs/sarif.md)
+- [Releasing](docs/releasing.md)
+- [Third-party software](docs/third-party.md)
 - [JSON report reference](docs/json-report.md)
 - [Security assumptions, false positives and limitations](docs/security.md)
 

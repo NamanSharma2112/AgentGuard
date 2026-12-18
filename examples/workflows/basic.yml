@@ -1,0 +1,23 @@
+# Basic AgentGuard workflow: scan every agent instruction and configuration
+# file on each pull request and on pushes to main, and fail on high or
+# critical findings. Copy to .github/workflows/agentguard.yml.
+name: AgentGuard
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  agentguard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: NamanSharma2112/AgentGuard@v1
+        with:
+          fail-on: high

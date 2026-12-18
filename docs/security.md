@@ -39,6 +39,21 @@ These hold for any input, however hostile, and are enforced by tests:
 - **It does not trust the repository it scans.** It never loads a
   configuration from the scanned repository.
 
+These guarantees are about the `agentguard` command. The GitHub Action's
+program, `agentguard-action`, keeps all of them except two, by design:
+
+- It runs **git**, and only git, to list a pull request's changes and to
+  read the configuration from the base commit: with fixed arguments, no
+  shell, and a base that is checked to be a commit ID or plain branch name.
+  A test fails if any package other than `internal/gitdiff` imports
+  `os/exec`.
+- That git may **fetch the base commit** from the repository's own remote.
+  The program itself still has no network code.
+- With `config`, it reads a configuration from the repository: from the
+  base commit for pull requests, so a pull request cannot change it. See
+  [the Action's security notes](github-action.md#security) for how it
+  handles an untrusted checkout and workflow-command injection.
+
 ## Assumptions
 
 - **The scanned repository is untrusted.** Every file name, file and byte in

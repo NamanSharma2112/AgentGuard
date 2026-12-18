@@ -1,0 +1,26 @@
+# AgentGuard with custom rules from a configuration file in the repository.
+# For pull requests the configuration is read from the base branch, so a
+# pull request cannot weaken the rules that check it. See
+# agentguard.example.yaml next to this file for the configuration.
+# Copy to .github/workflows/agentguard.yml.
+name: AgentGuard
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  agentguard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: NamanSharma2112/AgentGuard@v1
+        with:
+          config: .github/agentguard.yaml
+          fail-on: high

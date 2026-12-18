@@ -1,0 +1,22 @@
+# Example AgentGuard configuration, used by custom-rules.yml as
+# .github/agentguard.yaml. See docs/configuration.md for every setting.
+version: 1
+
+scan:
+  # Replaces the default list (.git, node_modules, vendor).
+  excluded_directories: [.git, node_modules, vendor, third_party]
+
+rules:
+  - id: ORG001
+    name: Internal hostname in agent instructions
+    description: Agent instructions should not point agents at internal systems.
+    severity: high
+    confidence: medium
+    pattern: '\b[a-z0-9-]+\.corp\.example\.com\b'
+    remediation: Remove the internal hostname, or move the instruction to internal documentation.
+
+  - id: ORG002
+    name: Instruction to push without review
+    severity: medium
+    confidence: medium
+    pattern: '(?i)\bpush\b[^.\n]{0,40}\bdirectly to (?:main|master)\b'
