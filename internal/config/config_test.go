@@ -1,7 +1,9 @@
 package config
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -267,10 +269,12 @@ func TestLoadRejectsUnusableFiles(t *testing.T) {
 	if err := os.WriteFile(big, []byte("version: 1\n"+strings.Repeat("#", MaxConfigSize)), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := Load(filepath.Join(dir, "missing.yaml")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("missing file: error = %v, want one wrapping fs.ErrNotExist", err)
+	}
 	tests := map[string]string{
-		filepath.Join(dir, "missing.yaml"): "no such file",
-		dir:                                "is not a regular file",
-		big:                                "the limit is 1048576",
+		dir: "is not a regular file",
+		big: "the limit is 1048576",
 	}
 	for path, want := range tests {
 		if _, err := Load(path); err == nil || !strings.Contains(err.Error(), want) {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -273,6 +274,9 @@ func TestConfigNeverLoadedFromRepository(t *testing.T) {
 func TestScanErrorIsNotAFinding(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root can read any directory")
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows ignores directory permission bits and forbids escape characters in names")
 	}
 	dir := repo(t)
 	// The name carries an escape sequence: filesystem errors include the
