@@ -10,6 +10,9 @@ with its file, line and column.
 AgentGuard only reads files. It never runs, changes or uploads anything it
 scans, and it never contacts the services a configuration names.
 
+For continuous scanning of your GitHub repositories with a dashboard, see
+**[AgentGuard Cloud](https://agentguard-web-ten.vercel.app/)**.
+
 > **AgentGuard finds suspicious indicators; it cannot prove a repository is
 > safe.** Static detection misses attacks it has no pattern for, and some of
 > what it reports will be harmless. Treat a clean report as "nothing known
@@ -25,6 +28,7 @@ scans, and it never contacts the services a configuration names.
 - [Example report](#example-report)
 - [JSON reports](#json-reports)
 - [GitHub Action](#github-action)
+- [AgentGuard Cloud](#agentguard-cloud)
 - [Custom rules](#custom-rules)
 - [Severity and confidence](#severity-and-confidence)
 - [Known limitations](#known-limitations)
@@ -319,6 +323,16 @@ commit, so a pull request cannot weaken the rules that check it. See the
 [GitHub Action guide](docs/github-action.md) for every input and output,
 code scanning, fork pull requests, limitations and troubleshooting, and
 [`examples/workflows`](examples/workflows) for ready-made workflows.
+
+## AgentGuard Cloud
+
+[AgentGuard Cloud](https://agentguard-web-ten.vercel.app/) is the hosted
+version: continuous scanning of AI agent configuration in your GitHub
+repositories, with a dashboard of the results.
+
+It is a separate service. The command line and the GitHub Action do not
+connect to it or send it anything; they run entirely on your machine or
+runner.
 
 ## Custom rules
 
