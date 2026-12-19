@@ -1,0 +1,20 @@
+# Render Blueprint for AgentGuard Cloud's backend (deploy/render/README.md).
+services:
+  - type: web
+    name: agentguard-api
+    runtime: docker
+    plan: free
+    dockerfilePath: deploy/render/Dockerfile
+    dockerContext: .
+    healthCheckPath: /healthz
+    envVars:
+      - { key: AGENTGUARD_ENV, value: production }
+      - { key: PORT, value: "8080" }
+      - { key: HTTP_ADDR, value: ":8080" }
+      - { key: AUTO_MIGRATE, value: "true" }
+      - { key: TRUST_PROXY_HEADERS, value: "true" }
+      - { key: BILLING_PROVIDER, value: none }
+      - { key: EMAIL_PROVIDER, value: none }
+      - { key: ENCRYPTION_KEY, generateValue: true }
+      - { key: DATABASE_URL, sync: false }
+      - { key: PUBLIC_URL, sync: false }
