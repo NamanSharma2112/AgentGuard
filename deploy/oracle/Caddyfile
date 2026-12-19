@@ -1,0 +1,9 @@
+{$AG_HOST} {
+	encode gzip
+	handle /github-app-setup* {
+		reverse_proxy setup:8090
+	}
+	handle {
+		reverse_proxy web:3000
+	}
+}

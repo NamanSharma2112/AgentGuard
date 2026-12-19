@@ -23,7 +23,10 @@ func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 		// pgx's message can include the connection string; do not echo it.
 		return nil, fmt.Errorf("DATABASE_URL is not a valid PostgreSQL connection string")
 	}
-	cfg.MaxConns = 20
+	// Serverless hosts set a small pool_max_conns in the URL; keep it.
+	if !strings.Contains(url, "pool_max_conns") {
+		cfg.MaxConns = 20
+	}
 	cfg.MaxConnIdleTime = 5 * time.Minute
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {

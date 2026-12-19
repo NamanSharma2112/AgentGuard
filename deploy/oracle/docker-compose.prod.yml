@@ -1,0 +1,48 @@
+# Production overlay for one server (see deploy/oracle/README.md).
+#   docker compose -f docker-compose.yml -f deploy/oracle/docker-compose.prod.yml up -d
+# Caddy terminates HTTPS with an automatic certificate for AG_HOST and is the
+# only service reachable from the internet.
+services:
+  postgres:
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    ports: !reset []
+
+  api:
+    environment:
+      DATABASE_URL: postgres://agentguard:${POSTGRES_PASSWORD}@postgres:5432/agentguard?sslmode=disable
+    ports: !reset []
+
+  worker:
+    environment:
+      DATABASE_URL: postgres://agentguard:${POSTGRES_PASSWORD}@postgres:5432/agentguard?sslmode=disable
+
+  web:
+    ports: !reset []
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      AG_HOST: ${AG_HOST:?set AG_HOST in .env}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./deploy/oracle/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [web]
+
+  # One-time GitHub App creation helper. Started only with --profile setup.
+  setup:
+    image: python:3.12-alpine
+    profiles: ["setup"]
+    environment:
+      AG_HOST: ${AG_HOST}
+    command: ["python", "-I", "/app/github_app_setup.py"]
+    volumes:
+      - ./deploy/oracle/github_app_setup.py:/app/github_app_setup.py:ro
+      - ./secrets:/secrets
+
+volumes:
+  caddy_data:
+  caddy_config:

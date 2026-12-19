@@ -1,0 +1,37 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "api/index.go": {
+      "maxDuration": 60
+    },
+    "api/worker.go": {
+      "maxDuration": 300
+    },
+    "api/setup.go": {
+      "maxDuration": 30
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/api/v1/:path*",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/healthz",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/readyz",
+      "destination": "/api/index"
+    }
+  ],
+  "crons": [
+    {
+      "path": "/api/worker",
+      "schedule": "0 3 * * *"
+    }
+  ],
+  "regions": [
+    "iad1"
+  ]
+}

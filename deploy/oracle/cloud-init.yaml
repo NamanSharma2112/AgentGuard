@@ -1,0 +1,8 @@
+#cloud-config
+# Paste into Oracle Cloud: Create instance > Show advanced options >
+# Management > Paste cloud-init script. Progress: /var/log/agentguard-install.log
+package_update: true
+packages: [git, curl, openssl]
+runcmd:
+  - git clone --depth 1 --branch claude/practical-rubin-4qtgnv https://github.com/NamanSharma2112/AgentGuard /opt/agentguard
+  - bash -c '/opt/agentguard/deploy/oracle/install.sh > /var/log/agentguard-install.log 2>&1'
