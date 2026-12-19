@@ -1,0 +1,19 @@
+# Runs AgentGuard Cloud's queued scans when the API is hosted on Vercel,
+# which has no long-running worker (deploy/vercel/README.md). Does nothing
+# until the AGENTGUARD_WORKER_URL variable and CRON_SECRET secret are set.
+name: Cloud worker
+on:
+  schedule: [{ cron: "*/5 * * * *" }]
+  workflow_dispatch:
+permissions: {}
+jobs:
+  drain:
+    if: vars.AGENTGUARD_WORKER_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Run queued jobs
+        env:
+          URL: ${{ vars.AGENTGUARD_WORKER_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: curl -fsS --max-time 310 -H "Authorization: Bearer $CRON_SECRET" "$URL"
