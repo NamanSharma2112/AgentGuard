@@ -8,9 +8,11 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,7 +30,7 @@ import (
 	"github.com/NamanSharma2112/AgentGuard/internal/cloud/store"
 )
 
-// app is built once per function instance and reused across invocations.
+// app is built on the first request of a function instance and reused.
 type app struct {
 	cfg  *config.Config
 	log  *slog.Logger
@@ -37,42 +39,76 @@ type app struct {
 }
 
 var (
-	once    sync.Once
-	shared  *app
-	initErr error
+	mu     sync.Mutex
+	shared *app
 )
 
+// load returns the instance's app, building it if needed. A failure is not
+// cached, so the next request tries again (for example once a database has
+// been attached).
 func load() (*app, error) {
-	once.Do(func() {
-		cfg, err := config.Load()
-		if err != nil {
-			initErr = err
-			return
+	mu.Lock()
+	defer mu.Unlock()
+	if shared != nil {
+		return shared, nil
+	}
+	a, err := build()
+	if err != nil {
+		return nil, err
+	}
+	shared = a
+	return a, nil
+}
+
+// reload makes the next request rebuild the app with fresh settings.
+func reload() {
+	mu.Lock()
+	defer mu.Unlock()
+	if shared != nil {
+		shared.pool.Close()
+		shared = nil
+	}
+}
+
+func build() (*app, error) {
+	url := databaseURL()
+	if url == "" {
+		return nil, errors.New("no database: set DATABASE_URL (or attach a Postgres database to the project)")
+	}
+	if !strings.Contains(url, "pool_max_conns") {
+		sep := "?"
+		if strings.Contains(url, "?") {
+			sep = "&"
 		}
-		log := logging.New(os.Stdout, cfg.LogLevel)
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		pool, err := db.Open(ctx, cfg.DatabaseURL)
-		if err != nil {
-			initErr = err
-			return
+		url += sep + "pool_max_conns=3"
+	}
+	os.Setenv("DATABASE_URL", url)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	pool, err := db.Open(ctx, url)
+	if err != nil {
+		return nil, err
+	}
+	fail := func(err error) (*app, error) { pool.Close(); return nil, err }
+	if err := exportSettings(ctx, pool); err != nil {
+		return fail(err)
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return fail(err)
+	}
+	log := logging.New(os.Stdout, cfg.LogLevel)
+	if os.Getenv("AUTO_MIGRATE") != "false" {
+		if err := db.Migrate(ctx, pool, log); err != nil {
+			return fail(err)
 		}
-		if os.Getenv("AUTO_MIGRATE") == "true" {
-			if err := db.Migrate(ctx, pool, log); err != nil {
-				pool.Close()
-				initErr = err
-				return
-			}
-		}
-		srv, err := api.New(cfg, store.New(pool), github.New(cfg.GitHub), log)
-		if err != nil {
-			pool.Close()
-			initErr = err
-			return
-		}
-		shared = &app{cfg: cfg, log: log, pool: pool, api: srv.Handler()}
-	})
-	return shared, initErr
+	}
+	srv, err := api.New(cfg, store.New(pool), github.New(cfg.GitHub), log)
+	if err != nil {
+		return fail(err)
+	}
+	return &app{cfg: cfg, log: log, pool: pool, api: srv.Handler()}, nil
 }
 
 func unavailable(w http.ResponseWriter, err error) {
@@ -92,15 +128,41 @@ func API(w http.ResponseWriter, r *http.Request) {
 		unavailable(w, err)
 		return
 	}
+	if !a.cfg.GitHub.Configured && githubAddedElsewhere(r.Context(), a) {
+		reload()
+		if a, err = load(); err != nil {
+			unavailable(w, err)
+			return
+		}
+	}
 	a.api.ServeHTTP(w, r)
+}
+
+var lastCheck time.Time
+
+// githubAddedElsewhere reports, at most every 30 seconds, whether another
+// instance's setup page has stored GitHub App credentials since this
+// instance started.
+func githubAddedElsewhere(ctx context.Context, a *app) bool {
+	mu.Lock()
+	if time.Since(lastCheck) < 30*time.Second {
+		mu.Unlock()
+		return false
+	}
+	lastCheck = time.Now()
+	mu.Unlock()
+	id, err := getSetting(ctx, a.pool, "GITHUB_APP_ID")
+	return err == nil && id != ""
 }
 
 // Worker drains queued scans and notifications for up to budget, then runs
 // the scheduler and retention once. Callers must send
-// "Authorization: Bearer $CRON_SECRET" (Vercel Cron does this itself).
+// "Authorization: Bearer $CRON_SECRET" when it is set (Vercel Cron does).
 func Worker(w http.ResponseWriter, r *http.Request, budget time.Duration) {
-	secret := os.Getenv("CRON_SECRET")
-	if len(secret) < 16 || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+secret)) != 1 {
+	// Jobs are claimed with leases, so extra calls are harmless; a secret
+	// still keeps strangers from spending the function's time.
+	if secret := os.Getenv("CRON_SECRET"); secret != "" &&
+		subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+secret)) != 1 {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
