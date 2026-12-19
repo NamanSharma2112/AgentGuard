@@ -146,6 +146,11 @@ func Discover(root string, opts Options) (*Result, error) {
 	return result, nil
 }
 
+// IsAgentLink reports whether a symbolic link at path, relative to a scan
+// root, sits where agents look for instructions, so that discovery would
+// report it.
+func IsAgentLink(path string) bool { return isAgentLink(path) }
+
 // isAgentLink reports whether a symbolic link sits where agents look for
 // instructions: it has an agent file's name, or it is in (or is) a
 // .claude or .cursor folder, or it is the .github folder.

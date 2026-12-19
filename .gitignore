@@ -9,3 +9,10 @@
 
 # Rendered promo videos (regenerate with promo/render.py)
 /promo/out/
+
+# AgentGuard Cloud local development state (throwaway keys, env, binaries)
+/.dev/
+.env
+.env.*
+!.env.example
+/secrets/

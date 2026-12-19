@@ -23,6 +23,11 @@ var (
 	authScheme = regexp.MustCompile(`(?i)\b(?:bearer|basic|token)\s+([A-Za-z0-9._~+/=-]{8,})`)
 )
 
+// RedactSecrets replaces credentials in text with a redacted form, using the
+// same detection as finding evidence. Callers that store or display text
+// derived from scanned files use it as a second line of defence.
+func RedactSecrets(text string) string { return redactSecrets(text) }
+
 // span is a byte range of a credential and what to print instead.
 type span struct {
 	start, end  int
