@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/NamanSharma2112/AgentGuard/internal/cloud/serverless"
+	"github.com/NamanSharma2112/AgentGuard/cloud/serverless"
 )
 
 // Worker drains the job queue for up to 4.5 minutes (maxDuration is 300s).

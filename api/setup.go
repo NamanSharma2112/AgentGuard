@@ -4,7 +4,7 @@ package handler
 import (
 	"net/http"
 
-	"github.com/NamanSharma2112/AgentGuard/internal/cloud/serverless"
+	"github.com/NamanSharma2112/AgentGuard/cloud/serverless"
 )
 
 // Setup serves /api/setup.

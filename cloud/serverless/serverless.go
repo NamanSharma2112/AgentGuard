@@ -1,4 +1,5 @@
-// Package serverless runs AgentGuard Cloud on a host that runs HTTP
+// Package serverless (outside internal/ so that Vercel's generated
+// handler module may import it) runs AgentGuard Cloud on a host that runs HTTP
 // functions instead of long-lived processes, such as Vercel. The API is
 // served as is; the background worker becomes an endpoint that a scheduler
 // calls, which drains queued jobs for a bounded time and returns.
