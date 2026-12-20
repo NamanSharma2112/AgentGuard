@@ -19,6 +19,7 @@ test('maps every supported Node platform to a release target', () => {
     const t = target(platform, arch);
     assert.strictEqual(t.key, key);
     assert.strictEqual(t.exe, exe);
+    assert.strictEqual(t.npmPackage, `agentguard-${platform}-${arch}`);
   }
 });
 

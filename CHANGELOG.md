@@ -8,10 +8,13 @@ package. Versions follow [semantic versioning](https://semver.org); see
 
 ### Added
 
-- **npm package.** `npm install -g agentguard` installs a launcher that
-  downloads the prebuilt binary for the machine on first run, checks the
-  archive and the binary against SHA-256 values shipped in the package, and
-  caches it. No Go toolchain is needed. See [docs/npm.md](docs/npm.md).
+- **npm package.** `npm install -g agentguard` installs the prebuilt binary
+  for the machine (from one of six platform packages, such as
+  `agentguard-linux-x64`) and a launcher that checks it against SHA-256
+  values shipped in the `agentguard` package before every run. No Go
+  toolchain is needed and nothing is downloaded at run time. If npm skips
+  the platform package, the launcher downloads the same binary from the
+  GitHub release and checks it the same way. See [docs/npm.md](docs/npm.md).
 - **Release archives** for Linux, macOS and Windows on x64 and arm64, with
   `SHA256SUMS` and `checksums.json`. Builds are reproducible, and each
   platform is smoke-tested on a native machine before a release is drafted.

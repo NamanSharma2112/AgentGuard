@@ -7,7 +7,7 @@ npm install -g agentguard
 agentguard scan .
 ```
 
-You don't need Go. The package is a small launcher: on first run it downloads the prebuilt AgentGuard binary for your system from the project's GitHub release. It checks the binary against SHA-256 values that ship inside this package, then keeps it in your user cache. Later runs use the cached copy and make no network requests. The scan itself runs locally and sends nothing anywhere.
+You don't need Go. npm installs the prebuilt AgentGuard binary for your system with this package (from one of the `agentguard-<os>-<cpu>` packages), and the launcher checks it against SHA-256 values shipped inside this package before every run. Nothing is downloaded when you run it, and the scan runs locally and sends nothing anywhere.
 
 Platforms: Linux, macOS and Windows on x64 and arm64.
 

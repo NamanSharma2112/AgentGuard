@@ -5,9 +5,12 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -163,7 +166,12 @@ func TestStageNPMSetsVersionAndKeepsLayout(t *testing.T) {
 	}
 	must(os.MkdirAll(filepath.Join(root, "npm", "bin"), 0o755))
 	must(os.MkdirAll(filepath.Join(root, "npm", "test"), 0o755))
-	pkg := "{\n  \"name\": \"agentguard\",\n  \"version\": \"0.0.0-dev\",\n  \"files\": [\"bin\", \"checksums.json\"],\n  \"engines\": {\"node\": \">=18\"}\n}\n"
+	var deps []string
+	for _, p := range Platforms {
+		deps = append(deps, fmt.Sprintf("    %q: \"0.0.0-dev\"", p.NPMPackage()))
+	}
+	pkg := "{\n  \"name\": \"agentguard\",\n  \"version\": \"0.0.0-dev\",\n  \"files\": [\"bin\", \"checksums.json\"],\n" +
+		"  \"optionalDependencies\": {\n" + strings.Join(deps, ",\n") + "\n  },\n  \"engines\": {\"node\": \">=18\"}\n}\n"
 	must(os.WriteFile(filepath.Join(root, "npm", "package.json"), []byte(pkg), 0o644))
 	must(os.WriteFile(filepath.Join(root, "npm", "README.md"), []byte("readme"), 0o644))
 	must(os.WriteFile(filepath.Join(root, "npm", "bin", "agentguard.js"), []byte("js"), 0o755))
@@ -174,7 +182,7 @@ func TestStageNPMSetsVersionAndKeepsLayout(t *testing.T) {
 	out := filepath.Join(root, "dist", "npm")
 	must(stageNPM(out, "1.4.2", []byte(`{"version":"1.4.2"}`)))
 	got, _ := os.ReadFile(filepath.Join(out, "package.json"))
-	if want := strings.Replace(pkg, "0.0.0-dev", "1.4.2", 1); string(got) != want {
+	if want := strings.ReplaceAll(pkg, "0.0.0-dev", "1.4.2"); string(got) != want {
 		t.Errorf("package.json:\n%s", got)
 	}
 	for _, f := range []string{"README.md", "LICENSE", "checksums.json", "bin/agentguard.js"} {
@@ -184,5 +192,54 @@ func TestStageNPMSetsVersionAndKeepsLayout(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(out, "test")); err == nil {
 		t.Error("tests were copied into the package")
+	}
+
+	// optionalDependencies must match the platform list exactly.
+	for _, bad := range []string{
+		strings.Replace(pkg, `"agentguard-linux-x64": "0.0.0-dev",`, "", 1),
+		strings.Replace(pkg, `"agentguard-linux-x64": "0.0.0-dev"`, `"agentguard-linux-x64": "1.0.0"`, 1),
+		strings.Replace(pkg, `"agentguard-linux-x64"`, `"evil-package"`, 1),
+		strings.Replace(pkg, `"version": "0.0.0-dev"`, `"version": "1.0.0"`, 1),
+	} {
+		must(os.WriteFile(filepath.Join(root, "npm", "package.json"), []byte(bad), 0o644))
+		if err := stageNPM(filepath.Join(t.TempDir(), "npm"), "1.4.2", nil); err == nil {
+			t.Errorf("accepted package.json:\n%s", bad)
+		}
+	}
+}
+
+func TestPlatformPackage(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "LICENSE"), []byte("licence"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(root, "agentguard.exe")
+	if err := os.WriteFile(bin, []byte("MZ"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	p := Platform{"windows", "arm64"}
+	dir := filepath.Join(root, "out", p.NPMPackage())
+	if err := stagePlatformPackage(dir, p, "1.4.2", bin); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(filepath.Join(dir, "package.json"))
+	var pkg platformPackage
+	if err := json.Unmarshal(raw, &pkg); err != nil {
+		t.Fatal(err)
+	}
+	if pkg.Name != "agentguard-win32-arm64" || pkg.Version != "1.4.2" || pkg.OS[0] != "win32" || pkg.CPU[0] != "arm64" {
+		t.Errorf("package.json: %+v", pkg)
+	}
+	if strings.Contains(string(raw), `"scripts"`) || strings.Contains(string(raw), `"bin"`+":") {
+		t.Error("platform package must have no scripts and no bin entry")
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, "bin", "agentguard.exe")); string(data) != "MZ" {
+		t.Error("binary not copied")
+	}
+	if runtime.GOOS != "windows" {
+		if st, _ := os.Stat(filepath.Join(dir, "bin", "agentguard.exe")); st.Mode().Perm() != 0o755 {
+			t.Errorf("binary mode %v", st.Mode())
+		}
 	}
 }

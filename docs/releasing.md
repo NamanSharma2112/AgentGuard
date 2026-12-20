@@ -42,7 +42,7 @@ description.
    byte-identical, smoke-tests every platform on a native runner (the binary
    and the npm package), then creates a **draft** GitHub release with the
    archives, `SHA256SUMS` and `checksums.json`. Its `release-assets` artifact
-   also holds the staged npm package in `npm/`.
+   also holds the staged npm packages in `npm/` and `npm-platforms/`.
 
 4. Move the major tag so `@v1` users get the release:
 
@@ -53,17 +53,20 @@ description.
 
 5. Review the draft release and publish it. The npm package downloads from
    the published release, so publish the release **before** the npm package.
-6. Publish the npm package from the workflow's artifact (not from the
-   checkout's `npm/` folder, which has no checksums):
+6. Publish the npm packages from the workflow's artifact, not from the
+   checkout's `npm/` folder, which has no checksums. The script publishes the
+   six platform packages first, then `agentguard`, which depends on them:
 
    ```bash
    gh run download <run-id> -n release-assets -D release-assets
-   cd release-assets/npm
-   npm publish --access public
+   npm login
+   scripts/release/npm-publish.sh release-assets --dry-run   # check first
+   scripts/release/npm-publish.sh release-assets
    ```
 
    Then check it from a clean machine or container:
-   `npm install -g agentguard@1.1.0 && agentguard doctor`.
+   `npm install -g agentguard@1.1.0 && agentguard doctor`. The `executable`
+   line should point into `node_modules/agentguard-<os>-<cpu>/`.
 7. To list the Action in GitHub Marketplace, publish the release from the
    GitHub web interface and tick **Publish this Action to the GitHub
    Marketplace**. The repository must be public, `action.yml` must be at its

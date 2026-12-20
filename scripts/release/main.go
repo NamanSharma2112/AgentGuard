@@ -12,7 +12,10 @@
 //     the npm package embeds so it can verify what it downloads and what it
 //     later runs from its cache;
 //   - npm/: a copy of the npm package with the version and checksums.json
-//     filled in, ready for "npm pack" or "npm publish".
+//     filled in, ready for "npm pack" or "npm publish";
+//   - npm-platforms/agentguard-<os>-<cpu>/: one npm package per platform
+//     holding that platform's binary. The main package lists them as
+//     optionalDependencies, so npm installs only the one for the machine.
 //
 // Archives are reproducible: entries are sorted, owned by 0:0 and dated
 // SOURCE_DATE_EPOCH (or 2000-01-01), so the same source and Go version
@@ -60,6 +63,27 @@ func (p Platform) Exe() string {
 		return "agentguard.exe"
 	}
 	return "agentguard"
+}
+
+// NodeOS and NodeCPU are p's names in Node (process.platform, process.arch)
+// and in package.json "os" and "cpu" fields.
+func (p Platform) NodeOS() string {
+	if p.OS == "windows" {
+		return "win32"
+	}
+	return p.OS
+}
+
+func (p Platform) NodeCPU() string {
+	if p.Arch == "amd64" {
+		return "x64"
+	}
+	return p.Arch
+}
+
+// NPMPackage is the name of the npm package that carries p's binary.
+func (p Platform) NPMPackage() string {
+	return "agentguard-" + p.NodeOS() + "-" + p.NodeCPU()
 }
 
 // Archive is the file name of p's archive for version.
@@ -124,6 +148,9 @@ func run(version, out, only string) error {
 		fmt.Fprintf(os.Stderr, "building %s/%s\n", p.OS, p.Arch)
 		if err := build(p, version, bin); err != nil {
 			return err
+		}
+		if err := stagePlatformPackage(filepath.Join(out, "npm-platforms", p.NPMPackage()), p, version, bin); err != nil {
+			return fmt.Errorf("stage %s: %w", p.NPMPackage(), err)
 		}
 		archive := filepath.Join(out, p.Archive(version))
 		files := append([]string{bin}, extra...)
@@ -315,7 +342,73 @@ func writeSums(path string, m Manifest) error {
 
 // stageNPM copies the npm package into dir with its version set and the
 // checksums embedded. Only the files the package publishes are copied.
-var npmVersionField = regexp.MustCompile(`"version"\s*:\s*"[^"]*"`)
+// devVersion is the placeholder version in the checkout's npm/package.json.
+const devVersion = "0.0.0-dev"
+
+func sortedKeys(m map[string]bool) []string {
+	var out []string
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// platformPackage is the package.json of a per-platform npm package.
+type platformPackage struct {
+	Name            string            `json:"name"`
+	Version         string            `json:"version"`
+	Description     string            `json:"description"`
+	Homepage        string            `json:"homepage"`
+	Repository      map[string]string `json:"repository"`
+	License         string            `json:"license"`
+	OS              []string          `json:"os"`
+	CPU             []string          `json:"cpu"`
+	Files           []string          `json:"files"`
+	PreferUnplugged bool              `json:"preferUnplugged"`
+}
+
+// stagePlatformPackage writes the npm package that carries p's binary.
+func stagePlatformPackage(dir string, p Platform, version, bin string) error {
+	if err := os.MkdirAll(filepath.Join(dir, "bin"), 0o755); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(bin)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "bin", p.Exe()), data, 0o755); err != nil {
+		return err
+	}
+	pkg := platformPackage{
+		Name:        p.NPMPackage(),
+		Version:     version,
+		Description: fmt.Sprintf("The AgentGuard binary for %s %s. Install the \"agentguard\" package, which uses this one.", p.NodeOS(), p.NodeCPU()),
+		Homepage:    "https://github.com/NamanSharma2112/AgentGuard#readme",
+		Repository: map[string]string{
+			"type": "git", "url": "git+https://github.com/NamanSharma2112/AgentGuard.git",
+		},
+		License:         "Apache-2.0",
+		OS:              []string{p.NodeOS()},
+		CPU:             []string{p.NodeCPU()},
+		Files:           []string{"bin"},
+		PreferUnplugged: true,
+	}
+	js, err := json.MarshalIndent(pkg, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "package.json"), append(js, '\n'), 0o644); err != nil {
+		return err
+	}
+	readme := fmt.Sprintf("# %s\n\nThe [AgentGuard](https://github.com/NamanSharma2112/AgentGuard) binary for %s %s.\n\n"+
+		"Don't install this package directly. Install `agentguard`, which depends on it and checks this binary's SHA-256 before running it:\n\n"+
+		"```bash\nnpm install -g agentguard\n```\n", p.NPMPackage(), p.NodeOS(), p.NodeCPU())
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte(readme), 0o644); err != nil {
+		return err
+	}
+	return copyTree("LICENSE", filepath.Join(dir, "LICENSE"))
+}
 
 func stageNPM(dir, version string, checksums []byte) error {
 	src := "npm"
@@ -325,7 +418,9 @@ func stageNPM(dir, version string, checksums []byte) error {
 		return fmt.Errorf("read %s: %w", pkgPath, err)
 	}
 	var pkg struct {
-		Files []string `json:"files"`
+		Version  string            `json:"version"`
+		Files    []string          `json:"files"`
+		Optional map[string]string `json:"optionalDependencies"`
 	}
 	if err := json.Unmarshal(raw, &pkg); err != nil {
 		return fmt.Errorf("%s: %w", pkgPath, err)
@@ -333,12 +428,25 @@ func stageNPM(dir, version string, checksums []byte) error {
 	if len(pkg.Files) == 0 {
 		return errors.New("npm/package.json must list its files")
 	}
-	// Set the version by editing the text, so key order and layout stay.
-	loc := npmVersionField.FindIndex(raw)
-	if loc == nil {
-		return errors.New("npm/package.json has no version field")
+	if pkg.Version != devVersion {
+		return fmt.Errorf("npm/package.json version must be %q, got %q", devVersion, pkg.Version)
 	}
-	out := append(append(append([]byte{}, raw[:loc[0]]...), fmt.Sprintf(`"version": %q`, version)...), raw[loc[1]:]...)
+	// optionalDependencies must name exactly the platform packages.
+	want := map[string]bool{}
+	for _, p := range Platforms {
+		want[p.NPMPackage()] = true
+	}
+	for name, v := range pkg.Optional {
+		if !want[name] || v != devVersion {
+			return fmt.Errorf("npm/package.json: unexpected optional dependency %s@%s", name, v)
+		}
+		delete(want, name)
+	}
+	if len(want) > 0 {
+		return fmt.Errorf("npm/package.json: optionalDependencies is missing %v", sortedKeys(want))
+	}
+	// Set the versions by editing the text, so key order and layout stay.
+	out := []byte(strings.ReplaceAll(string(raw), `"`+devVersion+`"`, strconv.Quote(version)))
 	for _, rel := range append([]string{"README.md"}, pkg.Files...) {
 		if rel == "checksums.json" {
 			continue

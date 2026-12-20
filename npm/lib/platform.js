@@ -14,7 +14,8 @@ class UnsupportedPlatformError extends Error {}
 
 /**
  * Returns the release target for a Node platform and architecture, such as
- * { os: 'linux', arch: 'amd64', key: 'linux_amd64', exe: 'agentguard' }.
+ * { os: 'linux', arch: 'amd64', key: 'linux_amd64', exe: 'agentguard',
+ *   npmPackage: 'agentguard-linux-x64' }.
  */
 function target(platform = process.platform, arch = process.arch) {
   const os = OS[platform];
@@ -32,6 +33,8 @@ function target(platform = process.platform, arch = process.arch) {
     arch: goarch,
     key: `${os}_${goarch}`,
     exe: os === 'windows' ? 'agentguard.exe' : 'agentguard',
+    // The optional dependency that carries this platform's binary.
+    npmPackage: `agentguard-${platform}-${arch}`,
   };
 }
 

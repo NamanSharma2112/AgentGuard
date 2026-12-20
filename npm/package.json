@@ -15,6 +15,14 @@
     "agentguard": "bin/agentguard.js"
   },
   "files": ["bin", "lib", "checksums.json"],
+  "optionalDependencies": {
+    "agentguard-darwin-arm64": "0.0.0-dev",
+    "agentguard-darwin-x64": "0.0.0-dev",
+    "agentguard-linux-arm64": "0.0.0-dev",
+    "agentguard-linux-x64": "0.0.0-dev",
+    "agentguard-win32-arm64": "0.0.0-dev",
+    "agentguard-win32-x64": "0.0.0-dev"
+  },
   "engines": {
     "node": ">=18"
   },
