@@ -40,16 +40,17 @@ function downloadBase(env, version) {
 
 /**
  * Returns the path of a verified binary, downloading it on first use.
- * opts: { env, platform, arch, pkgDir, log, ca }
+ * opts: { env, platform, arch, pkgDir, log, ca }. platform and arch choose
+ * the release target; file paths always follow the machine this runs on.
  */
 async function ensureBinary(opts = {}) {
   const env = opts.env || process.env;
   const log = opts.log || ((msg) => process.stderr.write(`agentguard: ${msg}\n`));
   const platform = opts.platform || process.platform;
+  const host = process.platform;
 
   if (env.AGENTGUARD_BINARY) {
-    const p = platform === 'win32' ? path.win32 : path.posix;
-    if (!p.isAbsolute(env.AGENTGUARD_BINARY)) {
+    if (!path.isAbsolute(env.AGENTGUARD_BINARY)) {
       throw new InstallError('AGENTGUARD_BINARY must be an absolute path');
     }
     if (!fs.existsSync(env.AGENTGUARD_BINARY)) {
@@ -69,8 +70,8 @@ async function ensureBinary(opts = {}) {
     throw new InstallError('checksums.json is malformed');
   }
 
-  const dir = cacheDir({ env, platform });
-  const dest = binaryPath(dir, manifest.version, t, platform);
+  const dir = cacheDir({ env, platform: host });
+  const dest = binaryPath(dir, manifest.version, t, host);
   if (fileMatches(dest, asset.binarySha256)) return dest;
 
   const url = downloadBase(env, manifest.version) + asset.archive;

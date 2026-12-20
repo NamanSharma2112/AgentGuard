@@ -41,6 +41,8 @@ test('downloads, verifies and caches the binary, then reuses it', async () => {
   const f = fixture();
   const bin = await ensureBinary(f.opts);
   assert.strictEqual(bin, path.join(f.cache, VERSION, 'linux_amd64', 'agentguard'));
+  // The cache path has spaces in it ("user cache") on every OS.
+  assert.ok(bin.includes(' '));
   assert.strictEqual(fs.readFileSync(bin, 'utf8'), 'REAL BINARY');
   if (process.platform !== 'win32') assert.strictEqual(fs.statSync(bin).mode & 0o111, 0o111);
   assert.ok(f.logs.some((l) => l.includes('downloading')));
@@ -110,7 +112,7 @@ test('AGENTGUARD_BINARY overrides the download', async () => {
   const f = fixture();
   const own = path.join(f.root, 'my agentguard');
   fs.writeFileSync(own, 'x');
-  assert.strictEqual(await ensureBinary({ ...f.opts, platform: process.platform, env: { AGENTGUARD_BINARY: own } }), own);
+  assert.strictEqual(await ensureBinary({ ...f.opts, env: { AGENTGUARD_BINARY: own } }), own);
   await assert.rejects(ensureBinary({ ...f.opts, env: { AGENTGUARD_BINARY: 'relative/agentguard' } }), /absolute/);
-  await assert.rejects(ensureBinary({ ...f.opts, platform: process.platform, env: { AGENTGUARD_BINARY: path.join(f.root, 'nope') } }), /does not exist/);
+  await assert.rejects(ensureBinary({ ...f.opts, env: { AGENTGUARD_BINARY: path.join(f.root, 'nope') } }), /does not exist/);
 });

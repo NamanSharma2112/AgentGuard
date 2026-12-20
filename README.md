@@ -24,6 +24,7 @@ For continuous scanning of your GitHub repositories with a dashboard, see
 - [Supported files](#supported-files)
 - [Features](#features)
 - [Installation](#installation)
+  - [Install with npm](#install-with-npm)
 - [Usage](#usage)
 - [Example report](#example-report)
 - [JSON reports](#json-reports)
@@ -117,6 +118,95 @@ followed; a link with an agent file's name is reported instead (AG005).
 
 ## Installation
 
+### Install with npm
+
+> **Status:** the npm package and the prebuilt binaries it downloads are
+> published with the first tagged release. Until then, `npm install -g
+> agentguard` will not work; [build from source](#from-source) instead.
+
+No Go toolchain is needed. Node.js 18 or later:
+
+```bash
+npm install -g agentguard
+agentguard --version
+agentguard scan .
+agentguard scan ./my-project
+```
+
+The first command you run downloads the AgentGuard binary for your machine
+from this repository's GitHub release (about 2 MB), checks it, and keeps it in
+your user cache. You'll see this once, on stderr:
+
+```
+agentguard: downloading AgentGuard v1.1.0 for linux/amd64 (first run only)
+agentguard: from https://github.com/NamanSharma2112/AgentGuard/releases/download/v1.1.0/agentguard_1.1.0_linux_amd64.tar.gz
+agentguard: verified SHA-256 and saved to /home/you/.cache/agentguard/1.1.0/linux_amd64/agentguard
+```
+
+After that, AgentGuard runs offline. The scan itself never uses the network
+and never sends repository content anywhere.
+
+**How the download is checked.** The npm package contains `checksums.json`,
+the SHA-256 of every release archive and binary, generated when the release is
+built. npm verifies the package's own integrity when you install it. The
+launcher then accepts a download only if both the archive and the binary
+inside it match those values, and it checks the cached binary again before
+every run. A failed check stops with an error and nothing is run. The package
+has no install script, so `npm install --ignore-scripts` and pnpm's default
+script blocking work.
+
+| Platform | x64 | arm64 |
+|----------|-----|-------|
+| Linux    | yes | yes   |
+| macOS    | yes (Intel) | yes (Apple Silicon) |
+| Windows  | yes | yes   |
+
+Each binary is built and smoke-tested on a native machine of its platform by
+the [release workflow](.github/workflows/release.yml) before a release is
+drafted.
+
+Common commands:
+
+```bash
+agentguard scan .                                         # text report
+agentguard scan . --format json > report.json             # JSON
+agentguard scan . --format html --output report.html      # self-contained HTML report
+agentguard scan . --fail-on high                          # exit 1 on high or critical findings
+agentguard scan . -q --fail-on high                       # one summary line, for scripts
+agentguard rules list                                     # every rule
+agentguard doctor                                         # check the install
+```
+
+**Offline or behind a proxy.** The download honours `HTTPS_PROXY` and
+`NO_PROXY`. Without internet access, download the archive for your platform
+from the release page, put it in a folder, and point the launcher at it; it is
+checked the same way:
+
+```bash
+AGENTGUARD_DOWNLOAD_BASE=file:///opt/agentguard-release/ agentguard --version
+```
+
+**Troubleshooting.**
+
+| Message | What to do |
+|---------|------------|
+| `no prebuilt binary for <os>/<arch>` | Your platform is not in the table above. Build from source and set `AGENTGUARD_BINARY` to the binary's absolute path. |
+| `could not download …` | Check your connection or `HTTPS_PROXY`, or use `AGENTGUARD_DOWNLOAD_BASE` as above. |
+| `… failed verification: SHA-256 …` | The download was corrupted or altered. It was not run. Try again; if it repeats, report it. |
+| Anything else | Run `agentguard doctor`. |
+
+The binary is cached in `%LOCALAPPDATA%\agentguard\Cache` (Windows),
+`~/Library/Caches/agentguard` (macOS) or `~/.cache/agentguard` (Linux; honours
+`XDG_CACHE_HOME`). Set `AGENTGUARD_CACHE_DIR` to use another folder.
+
+**Uninstall.**
+
+```bash
+npm uninstall -g agentguard
+```
+
+Then delete the cache folder above. More detail: [docs/npm.md](docs/npm.md).
+
 ### From source
 
 AgentGuard needs [Go](https://go.dev/dl/) 1.24 or later.
@@ -146,22 +236,24 @@ If PowerShell blocks the script, run
 
 ### Release binaries
 
-`make dist VERSION=1.0.0` (or `.\scripts\build.ps1 -Target dist -Version 1.0.0`)
-cross-compiles static binaries into `dist/`:
+Each GitHub release has one archive per platform, plus checksums:
 
 ```
-agentguard-1.0.0-windows-amd64.exe
-agentguard-1.0.0-linux-amd64
-agentguard-1.0.0-linux-arm64
-agentguard-1.0.0-darwin-amd64
-agentguard-1.0.0-darwin-arm64
-SHA256SUMS
+agentguard_1.1.0_linux_amd64.tar.gz     agentguard_1.1.0_windows_amd64.zip
+agentguard_1.1.0_linux_arm64.tar.gz     agentguard_1.1.0_windows_arm64.zip
+agentguard_1.1.0_darwin_amd64.tar.gz    SHA256SUMS
+agentguard_1.1.0_darwin_arm64.tar.gz    checksums.json
 ```
 
-Verify a download with `sha256sum -c SHA256SUMS` (Linux),
-`shasum -a 256 -c SHA256SUMS` (macOS) or `Get-FileHash` (PowerShell). On
-macOS, binaries downloaded through a browser are quarantined by Gatekeeper
-until you allow them; building from source avoids this.
+Verify a download with `sha256sum -c SHA256SUMS --ignore-missing` (Linux),
+`grep darwin_arm64 SHA256SUMS | shasum -a 256 -c` (macOS) or `Get-FileHash`
+(PowerShell). On macOS, files downloaded through a browser are quarantined
+by Gatekeeper until you allow them; the npm package and building from source
+avoid this.
+
+The archives are reproducible: `make dist VERSION=1.1.0` (or
+`.\scripts\build.ps1 -Target dist -Version 1.1.0`) with the same commit, Go
+version and `SOURCE_DATE_EPOCH` produces byte-identical files.
 
 ## Usage
 
@@ -170,9 +262,11 @@ agentguard scan .                                 # scan the current directory
 agentguard scan ./repo --severity medium          # hide low and info findings
 agentguard scan . --format json > report.json     # machine-readable report
 agentguard scan . --format sarif > report.sarif   # SARIF 2.1.0 for code scanning
+agentguard scan . --format html --output report.html  # HTML report written to a file
 agentguard scan . --fail-on high                  # exit 1 on any high or critical finding
 agentguard scan . --config agentguard.yaml        # add settings and custom rules
 agentguard rules list                             # list every rule
+agentguard doctor                                 # check the install and what a scan would read
 agentguard version
 agentguard scan --help
 ```
@@ -182,10 +276,15 @@ a path, so `agentguard scan -- -odd-name` works.
 
 | Flag | Meaning |
 |------|---------|
-| `--format text\|json\|sarif` | Output format (default `text`). `sarif` is SARIF 2.1.0 for code-scanning tools; see [SARIF reports](docs/sarif.md). |
+| `--format text\|json\|sarif\|html` | Output format (default `text`). `sarif` is SARIF 2.1.0 for code-scanning tools; see [SARIF reports](docs/sarif.md). `html` is a single file with no scripts or external requests. |
 | `--severity LEVEL` | Show only findings at or above `LEVEL` (default `info`). |
 | `--fail-on LEVEL` | Exit with status 1 if any finding is at or above `LEVEL` (default `none`). Findings hidden by `--severity` still count, so hiding noise cannot weaken a CI check. |
 | `--config FILE` | Read settings and custom rules from `FILE`. |
+| `--output FILE` | Write the report to `FILE` instead of standard output, then print a one-line summary. Refuses to overwrite agent files, symlinks and folders. |
+| `-q`, `--quiet` | Print only the one-line summary (text format, or with `--output`). |
+| `--exclude DIR` | Skip directories named `DIR`, in addition to the defaults. Repeatable. |
+| `--max-files N` | Stop with status 3 if more than `N` agent files are found (default 10000; 0 for no limit). |
+| `--timeout DURATION` | Stop with status 3 if the scan takes longer (default `5m`; 0 for no limit). |
 
 `LEVEL` is `critical`, `high`, `medium`, `low` or `info`, in any case.
 
