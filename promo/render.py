@@ -122,7 +122,24 @@ class Canvas:
             self.d.rectangle(box, fill=fill, outline=outline, width=int(width * S))
 
     def text(self, x, y, s, f, fill, anchor="la"):
-        self.d.text((x * S, y * S), s, font=f, fill=fill, anchor=anchor)
+        alpha = fill[3] if len(fill) == 4 else 255
+        if alpha <= 0 or not s:
+            return
+        pos = (x * S, y * S)
+        if alpha >= 255:
+            self.d.text(pos, s, font=f, fill=fill[:3], anchor=anchor)
+            return
+        # ImageDraw ignores the alpha of a text fill, so draw the glyphs into a
+        # mask and paste the color through it.
+        x0, y0, x1, y1 = (int(v) for v in self.d.textbbox(pos, s, font=f, anchor=anchor))
+        x0, y0 = max(x0 - 2, 0), max(y0 - 2, 0)
+        x1, y1 = min(x1 + 2, self.im.width), min(y1 + 2, self.im.height)
+        if x1 <= x0 or y1 <= y0:
+            return
+        mask = Image.new("L", (x1 - x0, y1 - y0), 0)
+        ImageDraw.Draw(mask).text((pos[0] - x0, pos[1] - y0), s, font=f, fill=255, anchor=anchor)
+        mask = mask.point(lambda v: v * alpha // 255)
+        self.im.paste(fill[:3], (x0, y0, x1, y1), mask)
 
     def width(self, s, f):
         return self.d.textlength(s, font=f) / S
