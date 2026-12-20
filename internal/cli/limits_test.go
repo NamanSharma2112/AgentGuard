@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestScanLimitFlags(t *testing.T) {
@@ -16,9 +18,10 @@ func TestScanLimitFlags(t *testing.T) {
 	if _, _, status := run(t, "scan", dir, "--max-files", "0"); status != ExitOK {
 		t.Errorf("--max-files 0 (no limit): status %d", status)
 	}
-	_, stderr, status = run(t, "scan", dir, "--timeout", "1ns")
+	expireTimeouts(t)
+	_, stderr, status = run(t, "scan", dir, "--timeout", "1s")
 	if status != ExitError || !strings.Contains(stderr, "--timeout") {
-		t.Errorf("--timeout 1ns: status %d, stderr %q", status, stderr)
+		t.Errorf("expired --timeout: status %d, stderr %q", status, stderr)
 	}
 	if _, _, status := run(t, "scan", dir, "--timeout", "0"); status != ExitOK {
 		t.Errorf("--timeout 0 (no limit): status %d", status)
@@ -31,6 +34,16 @@ func TestScanLimitFlags(t *testing.T) {
 			t.Errorf("%q: status %d, want %d", bad, status, ExitUsage)
 		}
 	}
+}
+
+// expireTimeouts makes every --timeout context start out expired.
+func expireTimeouts(t *testing.T) {
+	t.Helper()
+	old := withTimeout
+	withTimeout = func(parent context.Context, _ time.Duration) (context.Context, context.CancelFunc) {
+		return context.WithDeadline(parent, time.Now().Add(-time.Second))
+	}
+	t.Cleanup(func() { withTimeout = old })
 }
 
 func TestExcludeAddsToDefaults(t *testing.T) {

@@ -61,7 +61,8 @@ func TestOutputIsNotReplacedWhenTheScanFails(t *testing.T) {
 	if err := os.WriteFile(report, []byte("previous"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, status := run(t, "scan", repo(t), "--format", "json", "--output", report, "--timeout", "1ns"); status != ExitError {
+	expireTimeouts(t)
+	if _, _, status := run(t, "scan", repo(t), "--format", "json", "--output", report, "--timeout", "1s"); status != ExitError {
 		t.Fatalf("status %d, want %d", status, ExitError)
 	}
 	if data, _ := os.ReadFile(report); string(data) != "previous" {

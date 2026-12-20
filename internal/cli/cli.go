@@ -272,7 +272,7 @@ func runScan(args []string, stdout, stderr io.Writer) int {
 	ctx := context.Background()
 	if opts.timeout > 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, opts.timeout)
+		ctx, cancel = withTimeout(ctx, opts.timeout)
 		defer cancel()
 	}
 	fileLimit := opts.maxFiles
@@ -542,3 +542,8 @@ func printError(stderr io.Writer, err error) {
 }
 
 func clean(s string) string { return findings.Sanitize(s, 1000) }
+
+// withTimeout bounds a scan. Tests replace it to get an already-expired
+// context, because a real 1ns timer may not fire before a tiny scan ends
+// (Windows timers are coarse).
+var withTimeout = context.WithTimeout
