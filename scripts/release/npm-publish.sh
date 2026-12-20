@@ -18,6 +18,9 @@ for dir in "$dist"/npm-platforms/agentguard-*/; do
   name=$(basename "$dir")
   v=$(node -p 'require(process.argv[1]).version' "$(cd "$dir" && pwd)/package.json")
   [ "$v" = "$version" ] || { echo "$name is $v, expected $version" >&2; exit 1; }
+  # Archives such as GitHub workflow artifacts drop the executable bit, and
+  # npm publishes file modes as they are on disk.
+  if [ -f "$dir/bin/agentguard" ]; then chmod 755 "$dir/bin/agentguard"; fi
   echo "publishing $name@$version"
   (cd "$dir" && npm publish --access public "$@")
   count=$((count + 1))
