@@ -7,7 +7,7 @@
 
       .\scripts\build.ps1                     # build .\agentguard.exe
       .\scripts\build.ps1 -Target check       # gofmt, go vet, tests, race detector
-      .\scripts\build.ps1 -Target dist -Version 1.0.0
+      .\scripts\build.ps1 -Target dist -Version 1.1.0
 
     If scripts are blocked, run it as:
       powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1
@@ -15,7 +15,7 @@
 param(
     [ValidateSet('build', 'test', 'race', 'vet', 'fmt', 'check', 'dist', 'clean')]
     [string]$Target = 'build',
-    [string]$Version = '1.0.0'
+    [string]$Version = '1.1.0'
 )
 
 $ErrorActionPreference = 'Stop'

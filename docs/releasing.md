@@ -27,7 +27,10 @@ description.
 1. Make sure CI, the Action self-test and the Release workflow's smoke tests
    pass on the commit to release. The Release workflow runs on every push
    that touches the scanner, `npm/` or `scripts/release/`.
-2. Update `VERSION` in the `Makefile` to the new version.
+2. Update `VERSION` in the `Makefile` (and the default in
+   `scripts/build.ps1`) and add a `## <version>` section to `CHANGELOG.md`.
+   The Release workflow refuses a tag that doesn't match both, and uses that
+   section as the release notes.
 3. Tag the commit and push the tag:
 
    ```bash

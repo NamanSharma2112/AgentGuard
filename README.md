@@ -360,7 +360,7 @@ else; errors go to standard error.
 {
   "schema_version": 1,
   "tool": "agentguard",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "repository": "sample-repo",
   "summary": {
     "files_discovered": 6,

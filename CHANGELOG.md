@@ -1,0 +1,54 @@
+# Changelog
+
+All notable changes to AgentGuard's command line, GitHub Action and npm
+package. Versions follow [semantic versioning](https://semver.org); see
+[docs/releasing.md](docs/releasing.md).
+
+## 1.1.0
+
+### Added
+
+- **npm package.** `npm install -g agentguard` installs a launcher that
+  downloads the prebuilt binary for the machine on first run, checks the
+  archive and the binary against SHA-256 values shipped in the package, and
+  caches it. No Go toolchain is needed. See [docs/npm.md](docs/npm.md).
+- **Release archives** for Linux, macOS and Windows on x64 and arm64, with
+  `SHA256SUMS` and `checksums.json`. Builds are reproducible, and each
+  platform is smoke-tested on a native machine before a release is drafted.
+- `--format html` writes a self-contained HTML report (no scripts, no
+  external requests, untrusted text escaped, secrets redacted).
+- `--output FILE` writes the report to a file and prints a one-line summary.
+  It refuses to overwrite agent files, symbolic links and folders, and leaves
+  an existing file untouched if the scan fails.
+- `-q` / `--quiet` prints only the one-line summary.
+- `agentguard doctor [PATH]` checks the install (version, executable, rule
+  self-test, configuration) and lists the agent files a scan would read. It
+  makes no network requests.
+- `--exclude DIR` skips more directories in addition to the defaults. A
+  warning is printed if it excludes `.claude`, `.cursor` or `.github`.
+- `--max-files N` (default 10000) and `--timeout DURATION` (default 5m) bound
+  a scan. Exceeding either stops with exit status 3 and no partial report.
+
+### Changed
+
+- More generated and cache directories are skipped by default: `.next`,
+  `.nuxt`, `.svelte-kit`, `.turbo`, `.parcel-cache`, `__pycache__`, `.venv`,
+  `.tox`, `.mypy_cache`, `.pytest_cache` and `.gradle`, as well as `.git`,
+  `node_modules` and `vendor`. Build output such as `dist` and `build` is
+  still scanned. If you relied on agent files inside the newly skipped
+  directories being scanned, set `scan.excluded_directories` in a config.
+- `make dist` and `scripts/build.ps1 -Target dist` now produce the release
+  archives instead of bare binaries.
+
+### Also in this release
+
+- AgentGuard Cloud (API, worker, PostgreSQL schema and Next.js dashboard)
+  is in the repository under `cloud/` and `internal/cloud/`. It is deployed
+  separately and is not part of the command-line binary or npm package.
+
+## 1.0.0
+
+The `agentguard` command line (text, JSON and SARIF reports, 32 rules,
+custom rules from YAML) and the GitHub Action. This version number was set in
+the code, but no tag or GitHub release was published for it, so 1.1.0 is the
+first published release.

@@ -55,6 +55,11 @@ jobs:
         run: |
           if [ "$REF_TYPE" = tag ]; then v=${REF_NAME#v}; else v="0.0.0-ci.$RUN_NUMBER"; fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
+          if [ "$REF_TYPE" = tag ]; then
+            # A tag must match the Makefile and have a changelog entry.
+            grep -qx "VERSION   ?= $v" Makefile || { echo "::error::Makefile VERSION is not $v"; exit 1; }
+            grep -qx "## $v" CHANGELOG.md || { echo "::error::CHANGELOG.md has no '## $v' section"; exit 1; }
+          fi
       - name: Build
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -127,6 +132,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-assets
@@ -136,9 +144,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
         run: |
           set -euo pipefail
           (cd dist && sha256sum -c SHA256SUMS)
+          # Release notes: this version's CHANGELOG.md section.
+          awk -v h="## $VERSION" '$0 == h {on=1; next} /^## / {on=0} on' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
           gh release create "$TAG" --repo "$REPO" --draft --verify-tag \
-            --title "AgentGuard $TAG" --notes "Draft created by the release workflow. Review before publishing." \
+            --title "AgentGuard $TAG" --notes-file "$RUNNER_TEMP/notes.md" \
             dist/*.tar.gz dist/*.zip dist/SHA256SUMS dist/checksums.json
