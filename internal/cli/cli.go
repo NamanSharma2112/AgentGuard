@@ -4,6 +4,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -41,6 +42,7 @@ servers. It only reads files: nothing is run, changed or sent anywhere.
 Usage:
   agentguard scan [PATH] [flags]   Scan the repository at PATH (default ".")
   agentguard rules list [flags]    List the rules a scan applies
+  agentguard doctor [PATH]         Check that AgentGuard works on this machine
   agentguard version               Print the version
   agentguard help [COMMAND]        Show help for a command
 
@@ -56,9 +58,15 @@ PATH (default: the current directory). Files are only read: nothing is run,
 changed or sent anywhere.
 
 Flags:
-  --format FORMAT    Output format: text, json or sarif (default text).
+  --format FORMAT    Output format: text, json, sarif or html (default text).
                      SARIF 2.1.0 is for code-scanning tools such as GitHub
-                     code scanning.
+                     code scanning; html is a self-contained page.
+  --output FILE      Write the report to FILE instead of standard output and
+                     print a one-line summary. FILE is replaced only after
+                     the scan succeeds; an agent file or a symbolic link is
+                     never overwritten.
+  -q, --quiet        Print only the one-line summary (text format), or
+                     nothing but the summary when --output is used.
   --severity LEVEL   Show only findings at or above LEVEL (default info).
   --fail-on LEVEL    Exit with status 1 if any finding is at or above LEVEL,
                      including findings hidden by --severity (default none).
@@ -93,6 +101,7 @@ Examples:
   agentguard scan ./repo --severity medium
   agentguard scan . --format json > report.json
   agentguard scan . --format sarif > agentguard.sarif
+  agentguard scan . --format html --output report.html
   agentguard scan . --fail-on high --config agentguard.yaml
 `
 
@@ -123,6 +132,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return runScan(rest, stdout, stderr)
 	case "rules":
 		return runRules(rest, stdout, stderr)
+	case "doctor":
+		return runDoctor(rest, stdout, stderr)
 	case "version", "--version":
 		return runVersion(rest, stdout, stderr)
 	case "help", "-h", "-help", "--help":
@@ -138,7 +149,7 @@ func runHelp(args []string, stdout, stderr io.Writer) int {
 		return ExitOK
 	}
 	text, ok := map[string]string{
-		"scan": scanUsage, "rules": rulesUsage, "version": versionUsage,
+		"scan": scanUsage, "rules": rulesUsage, "version": versionUsage, "doctor": doctorUsage,
 	}[args[0]]
 	if !ok || len(args) > 1 {
 		return usageError(stderr, "", fmt.Sprintf("no help for %q", strings.Join(args, " ")))
@@ -150,7 +161,9 @@ func runHelp(args []string, stdout, stderr io.Writer) int {
 // scanOptions are the parsed and validated scan flags.
 type scanOptions struct {
 	path        string
-	format      string // "text", "json" or "sarif"
+	format      string // "text", "json", "sarif" or "html"
+	output      string // report file; empty for standard output
+	quiet       bool
 	minSeverity findings.Severity
 	failOn      findings.Severity // zero: never fail on findings
 	configPath  string
@@ -179,6 +192,9 @@ func runScan(args []string, stdout, stderr io.Writer) int {
 	fs.Var(&exclude, "exclude", "")
 	maxFiles := fs.Int("max-files", discovery.DefaultMaxFiles, "")
 	timeout := fs.Duration("timeout", 5*time.Minute, "")
+	output := fs.String("output", "", "")
+	quiet := fs.Bool("quiet", false, "")
+	fs.BoolVar(quiet, "q", false, "")
 
 	paths, err := parseArgs(fs, args)
 	if errors.Is(err, flag.ErrHelp) {
@@ -189,7 +205,8 @@ func runScan(args []string, stdout, stderr io.Writer) int {
 		return usageError(stderr, "scan", err.Error())
 	}
 
-	opts := scanOptions{path: ".", configPath: *configPath, maxFiles: *maxFiles, timeout: *timeout}
+	opts := scanOptions{path: ".", configPath: *configPath, maxFiles: *maxFiles, timeout: *timeout,
+		output: *output, quiet: *quiet}
 	switch len(paths) {
 	case 0:
 	case 1:
@@ -198,9 +215,12 @@ func runScan(args []string, stdout, stderr io.Writer) int {
 		return usageError(stderr, "scan", fmt.Sprintf("expected one path, got %d: %s", len(paths), strings.Join(paths, " ")))
 	}
 	switch opts.format = strings.ToLower(*format); opts.format {
-	case "text", "json", "sarif":
+	case "text", "json", "sarif", "html":
 	default:
-		return usageError(stderr, "scan", fmt.Sprintf("invalid --format %q: want text, json or sarif", *format))
+		return usageError(stderr, "scan", fmt.Sprintf("invalid --format %q: want text, json, sarif or html", *format))
+	}
+	if opts.quiet && opts.format != "text" && opts.output == "" {
+		return usageError(stderr, "scan", "--quiet with --format "+opts.format+" needs --output: the report is the output")
 	}
 	if opts.minSeverity, err = findings.ParseSeverity(*severity); err != nil {
 		return usageError(stderr, "scan", "--severity: "+err.Error())
@@ -232,6 +252,12 @@ func runScan(args []string, stdout, stderr io.Writer) int {
 	if status, err := checkDirectory(opts.path); err != nil {
 		printError(stderr, err)
 		return status
+	}
+	if opts.output != "" {
+		if err := checkOutput(opts.output, opts.path); err != nil {
+			printError(stderr, err)
+			return ExitUsage
+		}
 	}
 
 	excluded := append([]string{}, cfg.ExcludedDirs...)
@@ -278,11 +304,33 @@ func runScan(args []string, stdout, stderr io.Writer) int {
 		len(res.Files), res.Scanned, opts.minSeverity, res.Findings)
 	report.Rules = RuleInfo(append(scanner.FileRules(), applied...))
 	write := map[string]func(io.Writer, reporter.Report) error{
-		"text": reporter.Terminal, "json": reporter.JSON, "sarif": reporter.SARIF,
+		"text": reporter.Terminal, "json": reporter.JSON, "sarif": reporter.SARIF, "html": reporter.HTML,
 	}[opts.format]
-	if err := write(stdout, report); err != nil {
-		printError(stderr, fmt.Errorf("write report: %w", err))
-		return ExitError
+	switch {
+	case opts.output != "":
+		// Render in memory first: a report that fails half-way must not
+		// replace a good one already on disk.
+		var buf bytes.Buffer
+		if err := write(&buf, report); err != nil {
+			printError(stderr, fmt.Errorf("write report: %w", err))
+			return ExitError
+		}
+		if err := writeOutput(opts.output, buf.Bytes()); err != nil {
+			printError(stderr, fmt.Errorf("write report: %w", err))
+			return ExitError
+		}
+		if _, err := fmt.Fprintln(stdout, summaryLine(report, res.Findings, "report written to "+clean(opts.output))); err != nil {
+			return ExitError
+		}
+	case opts.quiet:
+		if _, err := fmt.Fprintln(stdout, summaryLine(report, res.Findings, "")); err != nil {
+			return ExitError
+		}
+	default:
+		if err := write(stdout, report); err != nil {
+			printError(stderr, fmt.Errorf("write report: %w", err))
+			return ExitError
+		}
 	}
 
 	// --fail-on looks at every finding, not only those shown: hiding
