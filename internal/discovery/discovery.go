@@ -4,6 +4,7 @@
 package discovery
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -25,9 +26,29 @@ var agentFileNames = map[string]bool{
 
 // DefaultExcludedDirs returns the directory names skipped when Options do
 // not say otherwise. Each call returns a new slice.
+//
+// Every excluded directory is invisible to the scan, and an agent working in
+// it may still load the instruction files it holds, so the list keeps to
+// version-control data, installed dependencies and the caches that build
+// tools regenerate. Names such as "dist" or "build" are often committed and
+// are left to an explicit --exclude. No supported agent folder (.claude,
+// .cursor, .github) may ever appear here; a test enforces it.
 func DefaultExcludedDirs() []string {
-	return []string{".git", "node_modules", "vendor"}
+	return []string{
+		".git", "node_modules", "vendor",
+		".next", ".nuxt", ".svelte-kit", ".turbo", ".parcel-cache",
+		"__pycache__", ".venv", ".tox", ".mypy_cache", ".pytest_cache",
+		".gradle",
+	}
 }
+
+// DefaultMaxFiles is the number of agent files and links a walk accepts
+// before it stops with ErrTooManyFiles.
+const DefaultMaxFiles = 10000
+
+// ErrTooManyFiles is returned when a walk finds more agent files and links
+// than Options.MaxFiles allows.
+var ErrTooManyFiles = errors.New("too many agent files")
 
 // Options control a walk. The zero value uses the defaults.
 type Options struct {
@@ -36,6 +57,14 @@ type Options struct {
 	// hide files from the scan, so they should match as little as possible.
 	// Nil means DefaultExcludedDirs; an empty, non-nil slice excludes nothing.
 	ExcludedDirs []string
+	// MaxFiles is the most agent files and links the walk returns; one more
+	// stops it with ErrTooManyFiles, so a scan never silently covers only
+	// part of a tree. Zero means DefaultMaxFiles; a negative value means no
+	// limit.
+	MaxFiles int
+	// Context, when set, stops the walk once it is done (for example when a
+	// scan's time limit passes). The walk then returns the context's error.
+	Context context.Context
 }
 
 // IsAgentFile reports whether path, relative to a scan root, names a file
@@ -107,11 +136,25 @@ func Discover(root string, opts Options) (*Result, error) {
 		excluded[name] = true
 	}
 
+	if opts.MaxFiles == 0 {
+		opts.MaxFiles = DefaultMaxFiles
+	}
+	ctx := opts.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
 	result := &Result{Root: resolved}
+	visited := 0
 	err = filepath.WalkDir(resolved, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			// Fail closed: an unreadable directory must not look like a clean one.
 			return err
+		}
+		if visited++; visited%256 == 0 {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 		}
 		if d.IsDir() {
 			if path != resolved && excluded[d.Name()] {
@@ -134,10 +177,21 @@ func Discover(root string, opts Options) (*Result, error) {
 			}
 		case isAgentFile(rel):
 			result.Files = append(result.Files, rel)
+		default:
+			return nil
+		}
+		if opts.MaxFiles > 0 && len(result.Files)+len(result.Links) > opts.MaxFiles {
+			return fmt.Errorf("%w: more than %d under %q", ErrTooManyFiles, opts.MaxFiles, root)
 		}
 		return nil
 	})
+	if err == nil {
+		err = ctx.Err()
+	}
 	if err != nil {
+		if errors.Is(err, ErrTooManyFiles) {
+			return nil, err
+		}
 		return nil, fmt.Errorf("walk %q: %w", root, err)
 	}
 

@@ -4,16 +4,20 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/NamanSharma2112/AgentGuard/internal/config"
+	"github.com/NamanSharma2112/AgentGuard/internal/discovery"
 	"github.com/NamanSharma2112/AgentGuard/internal/findings"
 	"github.com/NamanSharma2112/AgentGuard/internal/reporter"
 	"github.com/NamanSharma2112/AgentGuard/internal/rules"
@@ -60,7 +64,20 @@ Flags:
                      including findings hidden by --severity (default none).
   --config FILE      Read settings and custom rules from FILE. AgentGuard never
                      loads a configuration from the repository it scans.
+  --exclude DIR      Also skip directories named DIR, such as dist or build.
+                     Repeat the flag for more names. Skipped directories are
+                     not scanned at all, so exclude only what you trust.
+  --max-files N      Stop with status 3 if more than N agent files are found
+                     (default 10000; 0 means no limit).
+  --timeout DURATION Stop with status 3 if the scan takes longer, for example
+                     30s or 5m (default 5m; 0 means no limit).
   -h, --help         Show this help.
+
+By default these directories are skipped wherever they appear: .git,
+node_modules, vendor and the caches of common build tools (.next, .nuxt,
+.svelte-kit, .turbo, .parcel-cache, __pycache__, .venv, .tox, .mypy_cache,
+.pytest_cache, .gradle). The config file's scan.excluded_directories
+replaces that list; --exclude adds to whichever list applies.
 
 LEVEL is one of critical, high, medium, low or info; --fail-on also takes none.
 Flags may come before or after PATH.
@@ -137,7 +154,20 @@ type scanOptions struct {
 	minSeverity findings.Severity
 	failOn      findings.Severity // zero: never fail on findings
 	configPath  string
+	exclude     []string
+	maxFiles    int
+	timeout     time.Duration
 }
+
+// listFlag collects the values of a flag that may be repeated.
+type listFlag []string
+
+func (l *listFlag) String() string     { return strings.Join(*l, ",") }
+func (l *listFlag) Set(v string) error { *l = append(*l, v); return nil }
+
+// agentDirs are folders that hold agent configuration. Excluding one hides
+// exactly the files AgentGuard exists to check, so it earns a warning.
+var agentDirs = map[string]bool{".claude": true, ".cursor": true, ".github": true}
 
 func runScan(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("scan")
@@ -145,6 +175,10 @@ func runScan(args []string, stdout, stderr io.Writer) int {
 	severity := fs.String("severity", "info", "")
 	failOn := fs.String("fail-on", "none", "")
 	configPath := fs.String("config", "", "")
+	var exclude listFlag
+	fs.Var(&exclude, "exclude", "")
+	maxFiles := fs.Int("max-files", discovery.DefaultMaxFiles, "")
+	timeout := fs.Duration("timeout", 5*time.Minute, "")
 
 	paths, err := parseArgs(fs, args)
 	if errors.Is(err, flag.ErrHelp) {
@@ -155,7 +189,7 @@ func runScan(args []string, stdout, stderr io.Writer) int {
 		return usageError(stderr, "scan", err.Error())
 	}
 
-	opts := scanOptions{path: ".", configPath: *configPath}
+	opts := scanOptions{path: ".", configPath: *configPath, maxFiles: *maxFiles, timeout: *timeout}
 	switch len(paths) {
 	case 0:
 	case 1:
@@ -177,6 +211,19 @@ func runScan(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
+	for _, dir := range exclude {
+		if dir == "" || dir == "." || dir == ".." || strings.ContainsAny(dir, `/\`) || len(dir) > 255 {
+			return usageError(stderr, "scan", fmt.Sprintf("--exclude %q must be a single directory name, such as dist", dir))
+		}
+		opts.exclude = append(opts.exclude, dir)
+	}
+	if opts.maxFiles < 0 {
+		return usageError(stderr, "scan", fmt.Sprintf("--max-files must be 0 or more, got %d", opts.maxFiles))
+	}
+	if opts.timeout < 0 {
+		return usageError(stderr, "scan", fmt.Sprintf("--timeout must be 0 or more, got %s", opts.timeout))
+	}
+
 	cfg, err := loadConfig(opts.configPath)
 	if err != nil {
 		printError(stderr, err)
@@ -187,13 +234,42 @@ func runScan(args []string, stdout, stderr io.Writer) int {
 		return status
 	}
 
+	excluded := append([]string{}, cfg.ExcludedDirs...)
+	for _, dir := range opts.exclude {
+		if agentDirs[strings.ToLower(dir)] {
+			printError(stderr, fmt.Errorf("warning: --exclude %s skips a folder that holds agent configuration", dir))
+		}
+		if !slices.Contains(excluded, dir) {
+			excluded = append(excluded, dir)
+		}
+	}
+	ctx := context.Background()
+	if opts.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, opts.timeout)
+		defer cancel()
+	}
+	fileLimit := opts.maxFiles
+	if fileLimit == 0 {
+		fileLimit = -1 // no limit
+	}
+
 	applied := cfg.Rules()
 	res, err := scanner.Scan(opts.path, scanner.Options{
 		MaxFileSize:  cfg.MaxFileSize,
-		ExcludedDirs: cfg.ExcludedDirs,
+		ExcludedDirs: excluded,
 		Rules:        applied,
+		MaxFiles:     fileLimit,
+		Context:      ctx,
 	})
-	if err != nil {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		printError(stderr, fmt.Errorf("scan stopped: it took longer than --timeout %s; scan a smaller directory, --exclude large folders, or raise --timeout", opts.timeout))
+		return ExitError
+	case errors.Is(err, discovery.ErrTooManyFiles):
+		printError(stderr, fmt.Errorf("scan stopped: %w; scan a smaller directory, --exclude folders, or raise --max-files", err))
+		return ExitError
+	case err != nil:
 		printError(stderr, fmt.Errorf("scan failed: %w", err))
 		return ExitError
 	}

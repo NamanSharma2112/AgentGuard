@@ -70,7 +70,10 @@ rarely reviewed with suspicion. Common attacks:
 | `*.md` | inside a `.claude/rules/` directory |
 
 File names are matched case-insensitively. The directories `.git`,
-`node_modules` and `vendor` are skipped by default. Symbolic links are never
+`node_modules` and `vendor`, and the caches of common build tools (such as
+`.next`, `.venv` and `__pycache__`), are skipped by default; add others with
+`--exclude`. Build output such as `dist` or `build` is scanned unless you
+exclude it, because a skipped directory is invisible to the scan. Symbolic links are never
 followed; a link with an agent file's name is reported instead (AG005).
 
 ## Features

@@ -48,7 +48,7 @@ optional.
 |-----|------|---------|---------|
 | `version` | integer | (required) | Format version. Must be `1`. |
 | `scan.max_file_size` | integer | `1048576` (1 MiB) | Files larger than this many bytes are reported (AG001) but not read. 1 to 16777216 (16 MiB). |
-| `scan.excluded_directories` | list of strings | `.git`, `node_modules`, `vendor` | Directory names skipped wherever they appear. The list **replaces** the default; an empty list (`[]`) scans everything. Each entry is a single name, matched exactly and case-sensitively. At most 100. |
+| `scan.excluded_directories` | list of strings | `.git`, `node_modules`, `vendor`, and the caches `.next`, `.nuxt`, `.svelte-kit`, `.turbo`, `.parcel-cache`, `__pycache__`, `.venv`, `.tox`, `.mypy_cache`, `.pytest_cache`, `.gradle` | Directory names skipped wherever they appear. The list **replaces** the default; an empty list (`[]`) scans everything. The command line's `--exclude` adds names to whichever list applies. Each entry is a single name, matched exactly and case-sensitively. At most 100. |
 | `rules` | list | none | Custom rules; see below. At most 100. |
 
 ## Custom rules

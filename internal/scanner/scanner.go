@@ -7,6 +7,7 @@
 package scanner
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -38,6 +39,15 @@ type Options struct {
 	// lies in an excluded directory is ignored. An empty, non-nil slice
 	// scans nothing.
 	Only []string
+	// MaxFiles is the most agent files and links a scan accepts; a tree
+	// with more fails with discovery.ErrTooManyFiles rather than being
+	// scanned in part. Zero means discovery.DefaultMaxFiles; negative means
+	// no limit.
+	MaxFiles int
+	// Context, when set, bounds the scan: once it is done (for example
+	// after context.WithTimeout), Scan stops between files and returns the
+	// context's error rather than a partial result.
+	Context context.Context
 }
 
 // Result is the outcome of a scan.
@@ -62,7 +72,14 @@ func Scan(root string, opts Options) (*Result, error) {
 		opts.Rules = rules.Builtin()
 	}
 
-	found, err := discovery.Discover(root, discovery.Options{ExcludedDirs: opts.ExcludedDirs})
+	ctx := opts.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	found, err := discovery.Discover(root, discovery.Options{
+		ExcludedDirs: opts.ExcludedDirs, MaxFiles: opts.MaxFiles, Context: ctx,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -90,6 +107,9 @@ func Scan(root string, opts Options) (*Result, error) {
 		all = append(all, linkFinding(found.Root, link))
 	}
 	for _, path := range found.Files {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		name := filepath.ToSlash(path)
 		result.Files = append(result.Files, name)
 
