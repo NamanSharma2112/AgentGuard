@@ -23,7 +23,6 @@ Set-Location (Split-Path -Parent $PSScriptRoot)
 
 $Module = 'github.com/NamanSharma2112/AgentGuard'
 $LdFlags = "-s -w -X $Module/internal/cli.version=$Version"
-$Platforms = @('windows/amd64', 'linux/amd64', 'linux/arm64', 'darwin/amd64', 'darwin/arm64')
 $Dist = 'dist'
 
 # Native commands do not stop the script on failure; check each exit code.
@@ -51,28 +50,11 @@ function Invoke-Race {
     Invoke-Go test -race ./...
 }
 
+# Release archives, SHA256SUMS, checksums.json and the npm package, built by
+# the same Go program the release workflow uses (scripts/release).
 function Invoke-Dist {
     if (Test-Path $Dist) { Remove-Item -Recurse -Force $Dist }
-    New-Item -ItemType Directory $Dist | Out-Null
-    $saved = @{ GOOS = $env:GOOS; GOARCH = $env:GOARCH; CGO_ENABLED = $env:CGO_ENABLED }
-    try {
-        foreach ($platform in $Platforms) {
-            $os, $arch = $platform.Split('/')
-            $ext = if ($os -eq 'windows') { '.exe' } else { '' }
-            $out = "$Dist/agentguard-$Version-$os-$arch$ext"
-            Write-Host "building $out"
-            $env:GOOS = $os; $env:GOARCH = $arch; $env:CGO_ENABLED = '0'
-            Invoke-Build $out
-        }
-    }
-    finally {
-        $env:GOOS = $saved.GOOS; $env:GOARCH = $saved.GOARCH; $env:CGO_ENABLED = $saved.CGO_ENABLED
-    }
-    # Same format as sha256sum, so either tool can verify the file.
-    Get-ChildItem "$Dist/agentguard-*" | Sort-Object Name | ForEach-Object {
-        "{0}  {1}" -f (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLower(), $_.Name
-    } | Set-Content -Encoding ascii "$Dist/SHA256SUMS"
-    Write-Host "checksums in $Dist/SHA256SUMS"
+    Invoke-Go run ./scripts/release -version $Version -out $Dist
 }
 
 switch ($Target) {

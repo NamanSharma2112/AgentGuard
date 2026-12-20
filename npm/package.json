@@ -1,0 +1,24 @@
+{
+  "name": "agentguard",
+  "version": "0.0.0-dev",
+  "description": "Security scanner for AI coding agent instruction and configuration files (AGENTS.md, CLAUDE.md, SKILL.md, .mcp.json, Cursor and Copilot rules).",
+  "keywords": ["security", "ai-agents", "prompt-injection", "mcp", "claude-code", "cursor", "copilot", "scanner"],
+  "homepage": "https://github.com/NamanSharma2112/AgentGuard#readme",
+  "bugs": "https://github.com/NamanSharma2112/AgentGuard/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/NamanSharma2112/AgentGuard.git",
+    "directory": "npm"
+  },
+  "license": "Apache-2.0",
+  "bin": {
+    "agentguard": "bin/agentguard.js"
+  },
+  "files": ["bin", "lib", "checksums.json"],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}

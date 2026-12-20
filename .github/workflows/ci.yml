@@ -32,6 +32,21 @@ jobs:
         if: runner.os == 'Linux'
         run: go test -race ./...
 
+  npm:
+    name: npm package (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Unit tests
+        working-directory: npm
+        run: npm test
+
   sarif-schema:
     name: SARIF schema validation
     runs-on: ubuntu-latest

@@ -2,7 +2,7 @@
 #
 #   make build              build ./agentguard for this machine
 #   make check              gofmt, go vet, tests and the race detector
-#   make dist VERSION=1.0.0 cross-compile release binaries into dist/
+#   make dist VERSION=1.0.0 release archives, checksums and npm package in dist/
 #
 # The version is embedded at link time; "agentguard version" prints it.
 
@@ -12,7 +12,6 @@ MODULE    := github.com/NamanSharma2112/AgentGuard
 LDFLAGS   := -s -w -X $(MODULE)/internal/cli.version=$(VERSION)
 # -trimpath keeps the build machine's directory names out of the binary.
 BUILD     := go build -trimpath -ldflags "$(LDFLAGS)"
-PLATFORMS := windows/amd64 linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 DIST      := dist
 
 .PHONY: build test race vet fmt check dist clean
@@ -36,19 +35,11 @@ fmt:
 
 check: fmt vet test race
 
-# Static binaries (CGO_ENABLED=0) need no C library on the target machine.
+# Archives for Linux, macOS and Windows on amd64 and arm64, SHA256SUMS,
+# checksums.json and a staged npm package. See scripts/release/main.go.
 dist:
-	@rm -rf $(DIST) && mkdir -p $(DIST)
-	@for platform in $(PLATFORMS); do \
-		os=$${platform%/*}; arch=$${platform#*/}; ext=; \
-		[ "$$os" = windows ] && ext=.exe; \
-		out=$(DIST)/agentguard-$(VERSION)-$$os-$$arch$$ext; \
-		echo "building $$out"; \
-		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch $(BUILD) -o $$out ./cmd/agentguard || exit 1; \
-	done
-	@cd $(DIST) && if command -v sha256sum >/dev/null; then sha256sum agentguard-*; \
-		else shasum -a 256 agentguard-*; fi > SHA256SUMS
-	@echo "checksums in $(DIST)/SHA256SUMS"
+	rm -rf $(DIST)
+	go run ./scripts/release -version $(VERSION) -out $(DIST)
 
 clean:
 	rm -rf $(DIST) agentguard agentguard.exe
