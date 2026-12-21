@@ -120,8 +120,10 @@ scripts/release/smoke.sh linux_amd64 0.0.0-dev dist    # end-to-end on this mach
 
 1. It checks and runs the raw binary.
 2. It starts a private npm registry ([Verdaccio](https://verdaccio.org), with
-   no upstream) and publishes the staged packages with
-   `scripts/release/npm-publish.sh`.
+   no upstream) and publishes the npm tarballs with
+   `scripts/release/npm-publish.sh`. These are the same tarballs a release
+   publishes: `scripts/release/npm-pack.sh` packs them once, on Linux, so the
+   binaries keep their executable bit even when published from Windows.
 3. It runs `npm install -g agentguard` with downloads disabled and uses the
    result. It also checks `npm install agentguard` plus `npx agentguard` in a
    project, that a modified binary is refused, and that `--omit=optional`

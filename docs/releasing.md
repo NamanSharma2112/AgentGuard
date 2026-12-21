@@ -31,43 +31,28 @@ description.
    `scripts/build.ps1`) and add a `## <version>` section to `CHANGELOG.md`.
    The Release workflow refuses a tag that doesn't match both, and uses that
    section as the release notes.
-3. Tag the commit and push the tag:
+3. Run the release script from a clone, on macOS, Linux or Git Bash on
+   Windows. It needs `git`, `gh` (logged in with `gh auth login`) and `npm`:
 
    ```bash
-   git tag -a v1.1.0 -m "AgentGuard v1.1.0"
-   git push origin v1.1.0
+   scripts/release/publish.sh 1.1.0
    ```
 
-   The Release workflow builds the archives, checks that a second build is
-   byte-identical, smoke-tests every platform on a native runner (the binary
-   and the npm package), then creates a **draft** GitHub release with the
-   archives, `SHA256SUMS` and `checksums.json`. Its `release-assets` artifact
-   also holds the staged npm packages in `npm/` and `npm-platforms/`.
+   It asks before each public step and can be re-run after a failure:
 
-4. Move the major tag so `@v1` users get the release:
+   1. Tags the commit and pushes the tag. The Release workflow then builds
+      the archives, checks that a second build is byte-identical, packs the
+      npm tarballs on Linux, smoke-tests every platform on a native runner,
+      and creates a **draft** GitHub release with the changelog as notes.
+   2. Publishes the GitHub release and moves the major tag (`v1`).
+   3. Downloads the npm tarballs that the workflow tested and publishes
+      them with your npm login: the six platform packages first, then
+      `agentguard`. npm asks for 2FA as usual; no access token is needed.
+   4. Installs the published package and runs `agentguard doctor`.
 
-   ```bash
-   git tag -fa v1 -m "AgentGuard v1" "v1.1.0^{commit}"
-   git push --force origin v1
-   ```
-
-5. Review the draft release and publish it. The npm package downloads from
-   the published release, so publish the release **before** the npm package.
-6. Publish the npm packages from the workflow's artifact, not from the
-   checkout's `npm/` folder, which has no checksums. The script publishes the
-   six platform packages first, then `agentguard`, which depends on them:
-
-   ```bash
-   gh run download <run-id> -n release-assets -D release-assets
-   npm login
-   scripts/release/npm-publish.sh release-assets --dry-run   # check first
-   scripts/release/npm-publish.sh release-assets
-   ```
-
-   Then check it from a clean machine or container:
-   `npm install -g agentguard@1.1.0 && agentguard doctor`. The `executable`
-   line should point into `node_modules/agentguard-<os>-<cpu>/`.
-7. To list the Action in GitHub Marketplace, publish the release from the
+   To do it by hand instead, see what the script runs; the npm part is
+   `scripts/release/npm-publish.sh <release-assets-dir>`.
+4. To list the Action in GitHub Marketplace, publish the release from the
    GitHub web interface and tick **Publish this Action to the GitHub
    Marketplace**. The repository must be public, `action.yml` must be at its
    root, and the Action's `name` must be unique in the Marketplace.

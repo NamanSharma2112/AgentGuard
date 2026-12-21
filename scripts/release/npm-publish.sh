@@ -1,31 +1,34 @@
 #!/usr/bin/env bash
-# Publishes the npm packages staged by scripts/release:
+# Publishes the npm tarballs made by scripts/release/npm-pack.sh:
 #
 #   scripts/release/npm-publish.sh <dist-dir> [npm publish options...]
 #
 # The six platform packages go first, then "agentguard", which depends on
-# them; publishing in that order means nobody can install an agentguard
-# version whose binaries are not on the registry yet. Options such as
-# --dry-run or --registry URL are passed to every "npm publish".
+# them, so nobody can install an agentguard version whose binaries are not
+# on the registry yet. The tarballs are published as they are (npm does not
+# repack them), so the files users get are the ones the release workflow
+# built and tested. Options such as --dry-run or --registry URL are passed
+# to every "npm publish".
 set -euo pipefail
 
-dist=$1; shift
-[ -f "$dist/npm/checksums.json" ] || { echo "no staged package in $dist/npm" >&2; exit 2; }
-version=$(node -p 'require(process.argv[1]).version' "$(cd "$dist/npm" && pwd)/package.json")
+dist=$(cd "$1" && pwd); shift
+out="$dist/npm-tarballs"
+if [ ! -d "$out" ]; then
+  "$(dirname "$0")/npm-pack.sh" "$dist"
+fi
+(cd "$out" && if command -v sha256sum >/dev/null; then sha256sum -c --quiet SHA256SUMS; else shasum -a 256 -c -q SHA256SUMS; fi) \
+  || { echo "npm tarballs do not match their SHA256SUMS" >&2; exit 1; }
+
+main=$(ls "$out"/agentguard-[0-9]*.tgz)
+version=$(basename "$main" .tgz); version=${version#agentguard-}
 
 count=0
-for dir in "$dist"/npm-platforms/agentguard-*/; do
-  name=$(basename "$dir")
-  v=$(node -p 'require(process.argv[1]).version' "$(cd "$dir" && pwd)/package.json")
-  [ "$v" = "$version" ] || { echo "$name is $v, expected $version" >&2; exit 1; }
-  # Archives such as GitHub workflow artifacts drop the executable bit, and
-  # npm publishes file modes as they are on disk.
-  if [ -f "$dir/bin/agentguard" ]; then chmod 755 "$dir/bin/agentguard"; fi
-  echo "publishing $name@$version"
-  (cd "$dir" && npm publish --access public "$@")
+for tgz in "$out"/agentguard-*-*-"$version".tgz; do
+  echo "publishing $(basename "$tgz")"
+  npm publish "$tgz" --access public "$@"
   count=$((count + 1))
 done
-[ "$count" = 6 ] || { echo "expected 6 platform packages, found $count" >&2; exit 1; }
+[ "$count" = 6 ] || { echo "expected 6 platform tarballs for $version, found $count" >&2; exit 1; }
 
-echo "publishing agentguard@$version"
-(cd "$dist/npm" && npm publish --access public "$@")
+echo "publishing $(basename "$main")"
+npm publish "$main" --access public "$@"

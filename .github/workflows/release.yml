@@ -69,6 +69,9 @@ jobs:
           go test ./scripts/release
           go run ./scripts/release -version "$VERSION" -out dist
           (cd dist && sha256sum -c SHA256SUMS)
+          # Pack the npm packages here, on Linux, so the binaries keep their
+          # executable bit; these exact tarballs are tested and published.
+          scripts/release/npm-pack.sh dist
       - name: Check the build is reproducible
         env:
           VERSION: ${{ steps.version.outputs.version }}
