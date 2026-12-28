@@ -240,7 +240,7 @@ def scene_engine(cv, t):
     cv.rect(x, y, w, h, r=22, fill=rgba(CARD, a), outline=rgba(TEAL, 0.8 * a), width=2)
     draw_mark(cv, x + 90, cy, 76 * sc, a)
     cv.text(x + 160, cy - 22, "One scanner engine", font("bold", 40), rgba(TEXT, a), anchor="lm")
-    cv.text(x + 160, cy + 30, "32 rules  -  reads files, never runs them", font("sans", 27), rgba(DIM, a), anchor="lm")
+    cv.text(x + 160, cy + 30, "40 rules  -  reads files, never runs them", font("sans", 27), rgba(DIM, a), anchor="lm")
 
     xs = [W * 0.2, W * 0.5, W * 0.8]
     ny = 760

@@ -35,7 +35,7 @@ description.
    Windows. It needs `git`, `gh` (logged in with `gh auth login`) and `npm`:
 
    ```bash
-   scripts/release/publish.sh 1.1.0
+   scripts/release/publish.sh 1.2.0
    ```
 
    It asks before each public step and can be re-run after a failure:
@@ -59,7 +59,7 @@ description.
 
 To rebuild a release locally and compare it with the published files, check
 out the tag and run
-`SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) make dist VERSION=1.1.0`
+`SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) make dist VERSION=1.2.0`
 with the same Go version; `dist/SHA256SUMS` should match the release's.
 
 ## Version shown by the Action

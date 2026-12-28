@@ -2,7 +2,7 @@
 # Releases AgentGuard end to end, from a maintainer's machine (macOS, Linux,
 # or Git Bash on Windows):
 #
-#   scripts/release/publish.sh 1.1.0 [commit]
+#   scripts/release/publish.sh 1.2.0 [commit]
 #
 #   1. tags the commit (default: the tip of the release branch) and pushes
 #      the tag, which starts the Release workflow;

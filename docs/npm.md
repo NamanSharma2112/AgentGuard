@@ -75,7 +75,7 @@ release is published.
 
 What this does not protect against: someone who controls the npm account or
 the GitHub repository can publish a new version with new checksums. Pin a
-version (`npm install -g agentguard@1.1.0`, or a lockfile) and review
+version (`npm install -g agentguard@1.2.0`, or a lockfile) and review
 upgrades if that matters to you.
 
 ## Environment variables

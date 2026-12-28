@@ -151,8 +151,11 @@ jobs:
         run: |
           set -euo pipefail
           (cd dist && sha256sum -c SHA256SUMS)
-          # Release notes: this version's CHANGELOG.md section.
-          awk -v h="## $VERSION" '$0 == h {on=1; next} /^## / {on=0} on' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          # Release notes: this version's CHANGELOG.md section, with links to
+          # repository files pinned to the tag (relative links do not work
+          # on a release page).
+          awk -v h="## $VERSION" '$0 == h {on=1; next} /^## / {on=0} on' CHANGELOG.md |
+            sed -E "s#\]\(((docs|npm|scripts|examples)/[^)]*)\)#](https://github.com/$REPO/blob/$TAG/\1)#g" > "$RUNNER_TEMP/notes.md"
           gh release create "$TAG" --repo "$REPO" --draft --verify-tag \
             --title "AgentGuard $TAG" --notes-file "$RUNNER_TEMP/notes.md" \
             dist/*.tar.gz dist/*.zip dist/SHA256SUMS dist/checksums.json
