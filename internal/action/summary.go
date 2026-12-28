@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/NamanSharma2112/AgentGuard/internal/findings"
+	"github.com/NamanSharma2112/AgentGuard/internal/reporter"
 )
 
 // maxSummaryRows caps the findings listed in the job summary. GitHub
@@ -31,7 +32,7 @@ func summary(o *Outcome) string {
 
 	r := o.Report
 	counts := map[findings.Severity]int{}
-	for _, f := range o.Result.Findings {
+	for _, f := range r.Findings {
 		counts[f.Severity]++
 	}
 	fmt.Fprintf(&b, "**Result: %s.** ", resultText(o))
@@ -56,12 +57,14 @@ func summary(o *Outcome) string {
 		counts[findings.SeverityCritical], counts[findings.SeverityHigh], counts[findings.SeverityMedium],
 		counts[findings.SeverityLow], counts[findings.SeverityInfo])
 
-	if len(o.Result.Findings) == 0 {
+	suppressed := suppressedSummary(r)
+	if len(r.Findings) == 0 {
 		b.WriteString("No findings. This does not prove the files are safe: AgentGuard looks for known risky patterns and cannot recognize every attack.\n")
+		b.WriteString(suppressed)
 		return b.String()
 	}
 
-	ordered := append([]findings.Finding(nil), o.Result.Findings...)
+	ordered := append([]findings.Finding(nil), r.Findings...)
 	sortBySeverity(ordered)
 	b.WriteString("| Severity | Rule | Location | Finding |\n|---|---|---|---|\n")
 	for i, f := range ordered {
@@ -79,6 +82,51 @@ func summary(o *Outcome) string {
 		}
 		fmt.Fprintf(&b, "| %s | %s | %s | %s: %s |\n", f.Severity, md(findings.Sanitize(f.RuleID, 50)), loc,
 			md(findings.Sanitize(f.Title, 200)), md(findings.Sanitize(cmpOr(f.Detail, f.Description), 300)))
+	}
+	b.WriteString(suppressed)
+	return b.String()
+}
+
+// suppressedSummary lists the findings accepted by ignore comments or the
+// configuration, and counts those in the baseline, so that a suppression
+// is never invisible in the pull request.
+func suppressedSummary(r reporter.Report) string {
+	if len(r.Suppressed) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "\n**%d suppressed finding(s)** (reported, not counted)", len(r.Suppressed))
+	baseline := 0
+	var rows []string
+	for _, f := range r.Suppressed {
+		if f.Suppression.Kind == findings.SuppressedByBaseline {
+			baseline++
+			continue
+		}
+		if len(rows) == maxSummaryRows {
+			continue
+		}
+		path := f.File
+		if r.URIPrefix != "" {
+			path = r.URIPrefix + "/" + path
+		}
+		loc := md(findings.Sanitize(path, 200))
+		if f.Line > 0 {
+			loc += fmt.Sprintf("\\:%d", f.Line)
+		}
+		by := "configuration"
+		if f.Suppression.Kind == findings.SuppressedByComment {
+			by = fmt.Sprintf("ignore comment, line %d", f.Suppression.Line)
+		}
+		rows = append(rows, fmt.Sprintf("| %s | %s | %s | %s: %s |\n", f.Severity, md(findings.Sanitize(f.RuleID, 50)), loc, md(by), md(findings.Sanitize(f.Suppression.Reason, 200))))
+	}
+	if baseline > 0 {
+		fmt.Fprintf(&b, "; %d in the baseline", baseline)
+	}
+	b.WriteString(".\n")
+	if len(rows) > 0 {
+		b.WriteString("\n| Severity | Rule | Location | Accepted by |\n|---|---|---|---|\n")
+		b.WriteString(strings.Join(rows, ""))
 	}
 	return b.String()
 }

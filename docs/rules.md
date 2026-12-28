@@ -3,7 +3,7 @@
 <!-- Generated from the rule definitions by internal/cli/catalog_test.go.
      Do not edit by hand; run: go test ./internal/cli -run TestRuleCatalog -update -->
 
-AgentGuard has 39 built-in rules. `agentguard rules list` prints the same
+AgentGuard has 40 built-in rules. `agentguard rules list` prints the same
 list, including any custom rules from `--config`.
 
 The severity and confidence below are each rule's defaults. A rule may change
@@ -25,6 +25,7 @@ server configuration: `.mcp.json`, `.vscode/mcp.json`, `.cursor/mcp.json` and
 | [AG003](#ag003) | LOW | HIGH | Agent file contains binary data |
 | [AG004](#ag004) | LOW | HIGH | Agent file is not valid UTF-8 |
 | [AG005](#ag005) | MEDIUM | HIGH | Agent file or folder is a symbolic link |
+| [AG006](#ag006) | LOW | HIGH | Ignore comment cannot be used |
 | [AG101](#ag101) | HIGH | HIGH | Bidirectional text control character |
 | [AG102](#ag102) | HIGH | HIGH | Invisible Unicode tag characters |
 | [AG103](#ag103) | MEDIUM | MEDIUM | Zero-width or invisible character |
@@ -111,6 +112,16 @@ Severity MEDIUM, confidence HIGH, category `scan-coverage`, applies to all.
 AgentGuard never follows symbolic links, so the target was not scanned. An agent that follows the link loads whatever it points to, which can be outside the repository and can change without any commit.
 
 Fix: Replace the link with the file itself, or scan the target separately.
+
+### AG006
+
+**Ignore comment cannot be used**
+
+Severity LOW, confidence HIGH, category `scan-coverage`, applies to all.
+
+An agentguard-ignore comment is malformed: it names no rule, gives no reason, is not closed, covers no line, or ends a block that was never started. It suppresses nothing, so the findings it was meant for are reported as usual.
+
+Fix: Write it as <!-- agentguard-ignore AG401: why this is safe --> directly above the line it is for, or pair agentguard-ignore-start with agentguard-ignore-end.
 
 ## Unicode and invisible characters
 

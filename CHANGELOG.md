@@ -22,6 +22,33 @@ package. Versions follow [semantic versioning](https://semver.org); see
   approved in advance, traffic sent to another API endpoint or proxy or
   with certificate checks off, and secrets written in the settings.
   AG608 (text hidden with JSON escapes) now also checks these files.
+- **Suppressing findings** ([docs](docs/suppressing.md)). Expected findings
+  can be accepted with an ignore comment in Markdown and text agent files
+  (`<!-- agentguard-ignore AG401: reason -->`, or a start/end block), an
+  `ignore` entry in the configuration (rules, optional path patterns and a
+  reason), or a baseline (`--baseline`, a JSON report of accepted
+  findings). Suppressed findings are still reported, marked with what
+  accepted them and why, but do not count towards `--fail-on`. A reason is
+  always required, and malformed ignore comments are reported (AG006).
+  `--no-ignore-comments` turns comments off for repositories you do not
+  control.
+- **Severity overrides**: a `severity` section in the configuration changes
+  a rule's severity.
+- **Fingerprints**: JSON findings have a `fingerprint` and SARIF results
+  `partialFingerprints`, stable when lines move. JSON reports also have a
+  `suppressed` list and `summary.suppressed_findings`; SARIF results for
+  suppressed findings carry SARIF suppressions.
+- **GitHub Action**: `baseline` and `ignore-comments` inputs and a
+  `findings-suppressed` output. For pull requests, the baseline is read
+  from the base commit, and an ignore comment counts only if the base
+  branch already accepts the same finding, so a pull request cannot
+  silence its own findings. Suppressed findings get no annotations and are
+  listed in the job summary.
+
+### Changed
+
+- `findings-total` (Action output) and the report counts exclude
+  suppressed findings.
 
 ## 1.1.0
 

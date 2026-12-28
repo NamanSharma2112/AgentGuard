@@ -41,8 +41,8 @@ rules:
     remediation: Remove the instruction.
 ```
 
-The file is YAML. Only `version` is required; `scan` and `rules` are
-optional.
+The file is YAML. Only `version` is required; `scan`, `rules`, `ignore`
+and `severity` are optional.
 
 | Key | Type | Default | Meaning |
 |-----|------|---------|---------|
@@ -50,6 +50,45 @@ optional.
 | `scan.max_file_size` | integer | `1048576` (1 MiB) | Files larger than this many bytes are reported (AG001) but not read. 1 to 16777216 (16 MiB). |
 | `scan.excluded_directories` | list of strings | `.git`, `node_modules`, `vendor`, and the caches `.next`, `.nuxt`, `.svelte-kit`, `.turbo`, `.parcel-cache`, `__pycache__`, `.venv`, `.tox`, `.mypy_cache`, `.pytest_cache`, `.gradle` | Directory names skipped wherever they appear. The list **replaces** the default; an empty list (`[]`) scans everything. The command line's `--exclude` adds names to whichever list applies. Each entry is a single name, matched exactly and case-sensitively. At most 100. |
 | `rules` | list | none | Custom rules; see below. At most 100. |
+| `ignore` | list | none | Findings to accept; see [Ignore](#ignore). At most 100 entries. |
+| `severity` | mapping | none | Severity overrides; see [Severity](#severity). |
+
+## Ignore
+
+An `ignore` entry accepts the findings of some rules, everywhere or in files
+matching path patterns, for a stated reason. Accepted findings are still
+reported, marked as suppressed, but do not count towards `--fail-on`. See
+[Suppressing findings](suppressing.md) for ignore comments in agent files
+and baselines as well.
+
+```yaml
+ignore:
+  - rules: [AG401, AG402]            # rule IDs; one ID may be written without brackets
+    paths: ["docs/security/**"]      # optional; default: every file
+    reason: Our security guide quotes real prompt-injection examples.
+```
+
+| Key | Required | Meaning |
+|-----|----------|---------|
+| `rules` | yes | Rule IDs, built-in or custom from this file (at most 50). An ID that names no rule is an error, so a typo cannot silently ignore nothing. No wildcards. |
+| `paths` | no | Path patterns relative to the scanned directory, with `/` (at most 100). `*` and `?` match within a name, `**` matches any number of folders, `[abc]` a set of characters. Case-sensitive. No absolute paths and no `.` or `..` segments. |
+| `reason` | yes | Why the findings are safe, 1 to 200 bytes. Shown with every finding the entry covers. |
+
+## Severity
+
+`severity` changes the severity of a rule's findings, for example to make a
+CI check stricter:
+
+```yaml
+severity:
+  AG603: high      # unpinned MCP packages fail --fail-on high
+  AG301: info      # Base64 blocks are informational here
+```
+
+Keys are rule IDs, built-in or custom; values are `info`, `low`, `medium`,
+`high` or `critical`. The override replaces the severity of every finding of
+the rule, including findings a rule raised or lowered on its own. `--fail-on`,
+`--severity` and every report use the new severity.
 
 ## Custom rules
 

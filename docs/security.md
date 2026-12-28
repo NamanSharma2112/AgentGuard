@@ -97,6 +97,13 @@ produce no findings), but neither kind of error can be eliminated.
   it should be reviewed.
 - **Values that look like secrets**: a long random identifier under a name
   such as `api_key` is reported even if it is not a credential.
+- **Expected findings can be accepted** with an ignore comment, an ignore
+  entry in the configuration or a baseline; see
+  [Suppressing findings](suppressing.md). Accepted findings stay in every
+  report, marked as suppressed. Ignore comments are written in the scanned
+  files, so use `--no-ignore-comments` on repositories you do not control;
+  the GitHub Action does not honor a comment a pull request adds until it
+  is merged.
 - **Two findings for one problem.** Some combinations are reported by two
   rules at the same place: an override hidden in a comment (AG201 and
   AG401), a hidden HTML element that conceals an action (AG203 and AG402),

@@ -55,3 +55,18 @@ rules:
     pattern: '\b[a-z0-9-]+\.corp\.example\.com\b'
     remediation: Remove internal hostnames from agent instructions.
     enabled: false                 # validated, but not run
+
+# Findings you have reviewed and accept. Each entry names the rules it
+# covers and why; "paths" limits it to matching files (default: every file).
+# "*" matches within a folder name and "**" across folders. Accepted
+# findings are still reported, marked as suppressed, but no longer count
+# towards --fail-on. Keep paths narrow: an entry also covers files added
+# there later.
+ignore:
+  - rules: [AG401, AG402]
+    paths: ["docs/security/**"]
+    reason: Our security guide quotes real prompt-injection examples.
+
+# Change the severity of a rule's findings, for example to make CI stricter.
+severity:
+  AG603: medium                    # unpinned MCP packages

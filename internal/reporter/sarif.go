@@ -93,12 +93,24 @@ type sarifInvocation struct {
 }
 
 type sarifResult struct {
-	RuleID     string           `json:"ruleId"`
-	RuleIndex  int              `json:"ruleIndex"`
-	Level      string           `json:"level"`
-	Message    sarifText        `json:"message"`
-	Locations  []sarifLocation  `json:"locations"`
-	Properties sarifResultProps `json:"properties"`
+	RuleID    string          `json:"ruleId"`
+	RuleIndex int             `json:"ruleIndex"`
+	Level     string          `json:"level"`
+	Message   sarifText       `json:"message"`
+	Locations []sarifLocation `json:"locations"`
+	// PartialFingerprints let code-scanning tools track a result across
+	// runs when lines move.
+	PartialFingerprints map[string]string `json:"partialFingerprints,omitempty"`
+	// Suppressions mark a result an ignore comment ("inSource"), the
+	// configuration or a baseline ("external") accepted.
+	Suppressions []sarifSuppression `json:"suppressions,omitempty"`
+	Properties   sarifResultProps   `json:"properties"`
+}
+
+type sarifSuppression struct {
+	Kind          string `json:"kind"`
+	Status        string `json:"status"`
+	Justification string `json:"justification"`
 }
 
 type sarifResultProps struct {
@@ -135,6 +147,8 @@ type sarifRegion struct {
 // scan root is a subdirectory of the repository.
 //
 // Findings below r.MinSeverity are not included, as in the other formats.
+// Suppressed findings are, each with a SARIF suppression saying what
+// accepted it, so code-scanning tools can show them as dismissed.
 // Evidence is not included either: code-scanning tools show the source
 // line themselves, and the excerpt may quote text a reviewer would rather
 // not copy into another system.
@@ -149,9 +163,9 @@ func SARIF(w io.Writer, r Report) error {
 		}},
 		Invocations: []sarifInvocation{{ExecutionSuccessful: true}},
 		ColumnKind:  "unicodeCodePoints",
-		Results:     make([]sarifResult, 0, len(r.Findings)), // [] rather than null
+		Results:     make([]sarifResult, 0, len(r.Findings)+len(r.Suppressed)), // [] rather than null
 	}
-	for _, f := range r.Findings {
+	for _, f := range append(append([]findings.Finding{}, r.Findings...), r.Suppressed...) {
 		res := sarifResult{
 			RuleID:    f.RuleID,
 			RuleIndex: index[f.RuleID],
@@ -170,6 +184,16 @@ func SARIF(w io.Writer, r Report) error {
 		}
 		if f.Line > 0 {
 			res.Locations[0].PhysicalLocation.Region = &sarifRegion{StartLine: f.Line, StartColumn: f.Column}
+		}
+		if f.Fingerprint != "" {
+			res.PartialFingerprints = map[string]string{"agentguard/v1": f.Fingerprint}
+		}
+		if s := f.Suppression; s != nil {
+			kind := "external"
+			if s.Kind == findings.SuppressedByComment {
+				kind = "inSource"
+			}
+			res.Suppressions = []sarifSuppression{{Kind: kind, Status: "accepted", Justification: suppressedBy(s)}}
 		}
 		run.Results = append(run.Results, res)
 	}
@@ -194,7 +218,7 @@ func sarifRules(r Report) ([]sarifRule, map[string]int) {
 	for _, ri := range r.Rules {
 		byID[ri.ID] = ri
 	}
-	for _, f := range r.Findings {
+	for _, f := range append(append([]findings.Finding{}, r.Findings...), r.Suppressed...) {
 		if _, ok := byID[f.RuleID]; !ok {
 			byID[f.RuleID] = RuleInfo{
 				ID: f.RuleID, Title: f.Title, Description: f.Description,

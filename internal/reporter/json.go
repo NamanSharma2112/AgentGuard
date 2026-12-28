@@ -24,6 +24,7 @@ type jsonReport struct {
 	Repository    string        `json:"repository"`
 	Summary       jsonSummary   `json:"summary"`
 	Findings      []jsonFinding `json:"findings"`
+	Suppressed    []jsonFinding `json:"suppressed"`
 }
 
 type jsonSummary struct {
@@ -31,6 +32,7 @@ type jsonSummary struct {
 	FilesScanned    int        `json:"files_scanned"`
 	TotalFindings   int        `json:"total_findings"`
 	HiddenFindings  int        `json:"hidden_findings"`
+	Suppressed      int        `json:"suppressed_findings"`
 	MinimumSeverity string     `json:"minimum_severity"`
 	BySeverity      jsonCounts `json:"by_severity"`
 }
@@ -57,6 +59,15 @@ type jsonFinding struct {
 	Column      int    `json:"column"`
 	Evidence    string `json:"evidence"`
 	Remediation string `json:"remediation"`
+	Fingerprint string `json:"fingerprint"`
+	// Suppression is set only in the "suppressed" list.
+	Suppression *jsonSuppression `json:"suppression,omitempty"`
+}
+
+type jsonSuppression struct {
+	Kind   string `json:"kind"`           // "comment", "config" or "baseline"
+	Reason string `json:"reason"`         // the justification given
+	Line   int    `json:"line,omitempty"` // the ignore comment's line
 }
 
 // JSON writes r as one JSON document followed by a newline, and nothing
@@ -78,6 +89,7 @@ func JSON(w io.Writer, r Report) error {
 			FilesScanned:    r.FilesScanned,
 			TotalFindings:   len(r.Findings),
 			HiddenFindings:  r.Hidden,
+			Suppressed:      len(r.Suppressed),
 			MinimumSeverity: lower(r.MinSeverity),
 			BySeverity: jsonCounts{
 				Critical: c[findings.SeverityCritical],
@@ -87,22 +99,14 @@ func JSON(w io.Writer, r Report) error {
 				Info:     c[findings.SeverityInfo],
 			},
 		},
-		Findings: make([]jsonFinding, 0, len(r.Findings)), // [] rather than null when empty
+		Findings:   make([]jsonFinding, 0, len(r.Findings)), // [] rather than null when empty
+		Suppressed: make([]jsonFinding, 0, len(r.Suppressed)),
 	}
 	for _, f := range r.Findings {
-		out.Findings = append(out.Findings, jsonFinding{
-			RuleID:      f.RuleID,
-			Title:       f.Title,
-			Description: f.Description,
-			Detail:      f.Detail,
-			Severity:    lower(f.Severity),
-			Confidence:  strings.ToLower(f.Confidence.String()),
-			File:        f.File,
-			Line:        f.Line,
-			Column:      f.Column,
-			Evidence:    f.Evidence,
-			Remediation: f.Remediation,
-		})
+		out.Findings = append(out.Findings, toJSON(f))
+	}
+	for _, f := range r.Suppressed {
+		out.Suppressed = append(out.Suppressed, toJSON(f))
 	}
 
 	var buf bytes.Buffer
@@ -116,6 +120,27 @@ func JSON(w io.Writer, r Report) error {
 	}
 	_, err := w.Write(escapeUnsafe(buf.Bytes()))
 	return err
+}
+
+func toJSON(f findings.Finding) jsonFinding {
+	jf := jsonFinding{
+		RuleID:      f.RuleID,
+		Title:       f.Title,
+		Description: f.Description,
+		Detail:      f.Detail,
+		Severity:    lower(f.Severity),
+		Confidence:  strings.ToLower(f.Confidence.String()),
+		File:        f.File,
+		Line:        f.Line,
+		Column:      f.Column,
+		Evidence:    f.Evidence,
+		Remediation: f.Remediation,
+		Fingerprint: f.Fingerprint,
+	}
+	if s := f.Suppression; s != nil {
+		jf.Suppression = &jsonSuppression{Kind: string(s.Kind), Reason: s.Reason, Line: s.Line}
+	}
+	return jf
 }
 
 // escapeUnsafe rewrites every character in encoded JSON that

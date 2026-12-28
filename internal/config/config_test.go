@@ -33,6 +33,41 @@ func TestLoadExample(t *testing.T) {
 	if err := rules.Validate(cfg.Rules()); err != nil {
 		t.Errorf("combined rule set is invalid: %v", err)
 	}
+	if len(cfg.Ignores) != 1 || !slices.Equal(cfg.Ignores[0].Rules, []string{"AG401", "AG402"}) || cfg.Severity["AG603"] != findings.SeverityMedium {
+		t.Errorf("ignores %+v, severity %v", cfg.Ignores, cfg.Severity)
+	}
+}
+
+func TestParseIgnoreAndSeverity(t *testing.T) {
+	cfg, err := Parse("c.yaml", []byte(`version: 1
+rules:
+  - {id: C1, name: n, severity: low, confidence: low, pattern: abc, enabled: false}
+ignore:
+  - rules: AG301
+    reason: "  fixtures  "
+  - rules: [ag401, C1]
+    paths: [docs/**, "*.md"]
+    reason: quoted attacks
+severity:
+  AG603: HIGH
+  c1: info
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Ignores) != 2 {
+		t.Fatalf("ignores = %+v", cfg.Ignores)
+	}
+	a, b := cfg.Ignores[0], cfg.Ignores[1]
+	if !slices.Equal(a.Rules, []string{"AG301"}) || len(a.Paths) != 0 || a.Reason != "fixtures" {
+		t.Errorf("first entry = %+v", a)
+	}
+	if !slices.Equal(b.Rules, []string{"ag401", "C1"}) || !slices.Equal(b.Paths, []string{"docs/**", "*.md"}) || b.Reason != "quoted attacks" {
+		t.Errorf("second entry = %+v", b)
+	}
+	if cfg.Severity["AG603"] != findings.SeverityHigh || cfg.Severity["c1"] != findings.SeverityInfo {
+		t.Errorf("severity = %v", cfg.Severity)
+	}
 }
 
 func TestParseMinimalUsesDefaults(t *testing.T) {
@@ -145,6 +180,21 @@ func TestParseRejectsInvalidConfiguration(t *testing.T) {
 		{"YAML alias", "version: 1\nscan: &s {max_file_size: 5}\nrules: *s\n", "YAML aliases (*s) are not supported"},
 		{"too many rules", tooMany.String(), "101 rules defined; the limit is 100"},
 		{"too expensive together", manyExpensive.String(), "too expensive together"},
+		{"ignore not a list", "version: 1\nignore: {rules: [AG401]}\n", "ignore must be a list"},
+		{"ignore without rules", "version: 1\nignore:\n  - {reason: x}\n", `ignore[0]: missing "rules"`},
+		{"ignore without reason", "version: 1\nignore:\n  - {rules: [AG401]}\n", `ignore[0]: missing "reason"`},
+		{"ignore empty reason", "version: 1\nignore:\n  - {rules: [AG401], reason: ' '}\n", "reason is empty"},
+		{"ignore long reason", "version: 1\nignore:\n  - {rules: [AG401], reason: " + strings.Repeat("r", 201) + "}\n", "reason is 201 bytes; the limit is 200"},
+		{"ignore unknown rule", "version: 1\nignore:\n  - {rules: [AG499], reason: x}\n", `c.yaml:3: ignore[0].rules: no rule has the ID "AG499"`},
+		{"ignore empty rules", "version: 1\nignore:\n  - {rules: [], reason: x}\n", "rules is empty"},
+		{"ignore empty paths", "version: 1\nignore:\n  - {rules: [AG401], paths: [], reason: x}\n", "paths is empty"},
+		{"ignore absolute path", "version: 1\nignore:\n  - {rules: [AG401], paths: [/etc/x], reason: x}\n", `path pattern "/etc/x"`},
+		{"ignore parent path", "version: 1\nignore:\n  - {rules: [AG401], paths: [../x], reason: x}\n", `".." segment`},
+		{"ignore unknown key", "version: 1\nignore:\n  - {rules: [AG401], reason: x, path: [a]}\n", `unknown key "path"`},
+		{"severity not a mapping", "version: 1\nseverity: [AG401]\n", "severity must be a mapping"},
+		{"severity unknown rule", "version: 1\nseverity: {AG999: high}\n", `severity: no rule has the ID "AG999"`},
+		{"severity bad level", "version: 1\nseverity: {AG401: severe}\n", `severity.AG401: "severe" must be one of`},
+		{"severity twice", "version: 1\nseverity: {AG401: high, ag401: low}\n", `rule "ag401" is listed twice`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -94,6 +94,9 @@ func summaryLine(r reporter.Report, all []findings.Finding, suffix string) strin
 	if r.Hidden > 0 {
 		line += fmt.Sprintf("; %d below %s not shown", r.Hidden, strings.ToLower(r.MinSeverity.String()))
 	}
+	if n := len(r.Suppressed); n > 0 {
+		line += fmt.Sprintf("; %d suppressed", n)
+	}
 	if suffix != "" {
 		line += "; " + suffix
 	}

@@ -23,6 +23,7 @@ import (
 	"github.com/NamanSharma2112/AgentGuard/internal/reporter"
 	"github.com/NamanSharma2112/AgentGuard/internal/rules"
 	"github.com/NamanSharma2112/AgentGuard/internal/scanner"
+	"github.com/NamanSharma2112/AgentGuard/internal/suppress"
 )
 
 // Exit statuses. Findings and failures are kept apart so that a CI job can
@@ -70,8 +71,16 @@ Flags:
   --severity LEVEL   Show only findings at or above LEVEL (default info).
   --fail-on LEVEL    Exit with status 1 if any finding is at or above LEVEL,
                      including findings hidden by --severity (default none).
-  --config FILE      Read settings and custom rules from FILE. AgentGuard never
-                     loads a configuration from the repository it scans.
+  --config FILE      Read settings, custom rules, ignore entries and severity
+                     overrides from FILE. AgentGuard never loads a
+                     configuration from the repository it scans.
+  --baseline FILE    Accept the findings in FILE, a JSON report from an earlier
+                     scan (--format json), so only new findings count. Lines
+                     may move; a finding about changed text is new.
+  --no-ignore-comments
+                     Do not honor agentguard-ignore comments in the scanned
+                     files. Use it for repositories you do not control: the
+                     comments are written by whoever wrote the files.
   --exclude DIR      Also skip directories named DIR, such as dist or build.
                      Repeat the flag for more names. Skipped directories are
                      not scanned at all, so exclude only what you trust.
@@ -90,6 +99,14 @@ replaces that list; --exclude adds to whichever list applies.
 LEVEL is one of critical, high, medium, low or info; --fail-on also takes none.
 Flags may come before or after PATH.
 
+Suppressed findings (accepted by an ignore comment, the configuration or the
+baseline) are still reported, marked as suppressed, but never count towards
+--fail-on. In Markdown and text agent files, a comment such as
+  <!-- agentguard-ignore AG401: quoted attack example -->
+on its own line accepts the findings of the named rules on the next line;
+after text, on its own line. agentguard-ignore-start and agentguard-ignore-end
+comments accept a block. A reason after the colon is required.
+
 Exit status:
   0  The scan completed and no finding reached --fail-on.
   1  The scan completed and a finding reached --fail-on.
@@ -103,6 +120,8 @@ Examples:
   agentguard scan . --format sarif > agentguard.sarif
   agentguard scan . --format html --output report.html
   agentguard scan . --fail-on high --config agentguard.yaml
+  agentguard scan . --format json --output agentguard-baseline.json
+  agentguard scan . --fail-on high --baseline agentguard-baseline.json
 `
 
 const rulesUsage = `Usage: agentguard rules list [flags]
@@ -167,6 +186,8 @@ type scanOptions struct {
 	minSeverity findings.Severity
 	failOn      findings.Severity // zero: never fail on findings
 	configPath  string
+	baseline    string
+	noIgnores   bool
 	exclude     []string
 	maxFiles    int
 	timeout     time.Duration
@@ -201,6 +222,8 @@ func runScan(args []string, stdout, stderr io.Writer) int {
 	output := fs.String("output", "", "")
 	quiet := fs.Bool("quiet", false, "")
 	fs.BoolVar(quiet, "q", false, "")
+	baseline := fs.String("baseline", "", "")
+	noIgnores := fs.Bool("no-ignore-comments", false, "")
 
 	paths, err := parseArgs(fs, args)
 	if errors.Is(err, flag.ErrHelp) {
@@ -212,7 +235,7 @@ func runScan(args []string, stdout, stderr io.Writer) int {
 	}
 
 	opts := scanOptions{path: ".", configPath: *configPath, maxFiles: *maxFiles, timeout: *timeout,
-		output: *output, quiet: *quiet}
+		output: *output, quiet: *quiet, baseline: *baseline, noIgnores: *noIgnores}
 	switch len(paths) {
 	case 0:
 	case 1:
@@ -255,6 +278,16 @@ func runScan(args []string, stdout, stderr io.Writer) int {
 		printError(stderr, err)
 		return ExitUsage
 	}
+	var base *suppress.Baseline
+	if opts.baseline != "" {
+		if base, err = loadBaseline(opts.baseline); err != nil {
+			printError(stderr, err)
+			return ExitUsage
+		}
+		if base.MinSeverity != "" && base.MinSeverity != "info" {
+			printError(stderr, fmt.Errorf("warning: baseline %s was written with --severity %s, so findings below %s are not in it", clean(opts.baseline), base.MinSeverity, base.MinSeverity))
+		}
+	}
 	if status, err := checkDirectory(opts.path); err != nil {
 		printError(stderr, err)
 		return status
@@ -288,11 +321,12 @@ func runScan(args []string, stdout, stderr io.Writer) int {
 
 	applied := cfg.Rules()
 	res, err := scanner.Scan(opts.path, scanner.Options{
-		MaxFileSize:  cfg.MaxFileSize,
-		ExcludedDirs: excluded,
-		Rules:        applied,
-		MaxFiles:     fileLimit,
-		Context:      ctx,
+		MaxFileSize:    cfg.MaxFileSize,
+		ExcludedDirs:   excluded,
+		Rules:          applied,
+		MaxFiles:       fileLimit,
+		Context:        ctx,
+		IgnoreComments: !opts.noIgnores,
 	})
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
@@ -306,6 +340,7 @@ func runScan(args []string, stdout, stderr io.Writer) int {
 		return ExitError
 	}
 
+	ApplyPolicy(res.Findings, cfg, base)
 	report := reporter.NewReport("agentguard", Version(), repositoryName(opts.path),
 		len(res.Files), res.Scanned, opts.minSeverity, res.Findings)
 	report.Rules = RuleInfo(append(scanner.FileRules(), applied...))
@@ -339,16 +374,54 @@ func runScan(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	// --fail-on looks at every finding, not only those shown: hiding
-	// low-severity noise from the report must not weaken a CI gate.
-	if opts.failOn != 0 {
-		for _, f := range res.Findings {
-			if f.Severity.AtLeast(opts.failOn) {
-				return ExitFindings
-			}
-		}
+	if Fails(res.Findings, opts.failOn) {
+		return ExitFindings
 	}
 	return ExitOK
+}
+
+// ApplyPolicy applies the configuration's severity overrides and ignore
+// entries, then the baseline (which may be nil), to a scan's findings.
+// Ignore comments were applied by the scanner.
+func ApplyPolicy(fs []findings.Finding, cfg *config.Config, base *suppress.Baseline) {
+	suppress.ApplySeverity(fs, cfg.Severity)
+	suppress.ApplyIgnores(fs, cfg.Ignores)
+	base.Apply(fs)
+}
+
+// Fails reports whether a finding that is not suppressed reaches failOn.
+// It looks at every finding, not only those shown: hiding low-severity
+// noise from the report must not weaken a CI gate. A zero failOn never
+// fails.
+func Fails(fs []findings.Finding, failOn findings.Severity) bool {
+	if failOn == 0 {
+		return false
+	}
+	for _, f := range fs {
+		if !f.Suppressed() && f.Severity.AtLeast(failOn) {
+			return true
+		}
+	}
+	return false
+}
+
+// loadBaseline reads a baseline report from a file.
+func loadBaseline(path string) (*suppress.Baseline, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("baseline %q: %w", path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("baseline %q is not a regular file", path)
+	}
+	if info.Size() > suppress.MaxBaselineSize {
+		return nil, fmt.Errorf("baseline %q is %d bytes; the limit is %d", path, info.Size(), suppress.MaxBaselineSize)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("baseline %q: %w", path, err)
+	}
+	return suppress.ReadBaseline(fmt.Sprintf("%q", path), data)
 }
 
 // RuleInfo describes rules for the reporter, which does not depend on the

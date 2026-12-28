@@ -17,7 +17,7 @@ below it are left out of the log.
 The log has one run. Its tool is `AgentGuard`, with the AgentGuard version.
 
 **Rules.** `runs[0].tool.driver.rules` lists every rule the scan applied:
-the file checks (AG001–AG005), the built-in rules and any custom rules from
+the file checks (AG001–AG006), the built-in rules and any custom rules from
 `--config`, sorted by ID. Rules with no findings are listed too, so a tool
 can tell "the rule ran and found nothing" from "the rule did not run".
 
@@ -56,6 +56,8 @@ report:
 | `locations[0]…artifactLocation.uriBaseId` | `%SRCROOT%` |
 | `locations[0]…region.startLine`, `startColumn` | Line and column; left out for findings about a whole file |
 | `properties["agentguard/severity"]`, `["agentguard/confidence"]` | The finding's own severity and confidence |
+| `partialFingerprints["agentguard/v1"]` | The finding's [fingerprint](json-report.md), so tools can follow it when lines move |
+| `suppressions` | For [suppressed findings](suppressing.md) only: `kind` `inSource` (an ignore comment) or `external` (the configuration or a baseline), `status` `accepted`, and the reason as `justification` |
 
 Columns count Unicode code points, as in the other formats, and the run says
 so with `"columnKind": "unicodeCodePoints"`.

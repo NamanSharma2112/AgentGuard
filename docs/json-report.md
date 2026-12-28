@@ -53,6 +53,7 @@ no document at all.
 | `repository` | string | The name of the scanned directory, not its full path, so that reports do not reveal user names or directory layouts. |
 | `summary` | object | Counts; see below. |
 | `findings` | array | The reported findings, in [canonical order](#order). Always an array: `[]` when there are none, never `null`. |
+| `suppressed` | array | Findings accepted by an ignore comment, the configuration or a baseline, at every severity, in canonical order. Each has a `suppression` field. Always an array. Added in 1.2.0. |
 
 ## `summary`
 
@@ -62,6 +63,7 @@ no document at all.
 | `files_scanned` | integer | Agent files whose content the rules inspected. Files too large or unreadable are counted in `files_discovered` only, and each has a finding (AG001, AG002). |
 | `total_findings` | integer | Findings in `findings`. |
 | `hidden_findings` | integer | Findings left out because they are below `--severity`. They still count for `--fail-on`. |
+| `suppressed_findings` | integer | Findings in `suppressed`. They never count for `--fail-on`. Added in 1.2.0. |
 | `minimum_severity` | string | The `--severity` value: the lowest severity listed. |
 | `by_severity` | object | Number of listed findings at each severity, with the keys `critical`, `high`, `medium`, `low` and `info`, always all present and in that order. |
 
@@ -80,6 +82,8 @@ no document at all.
 | `column` | integer | 1-based column, counted in Unicode code points (characters), not bytes. Each byte of invalid UTF-8 counts as one. `0` together with `line` `0`. |
 | `evidence` | string | An excerpt of the line, see [Evidence](#evidence). May be `""`. |
 | `remediation` | string | What to do about it. |
+| `fingerprint` | string | 64 hexadecimal characters identifying the finding across scans: a hash of the rule, the file, the evidence and detail, and the finding's position among identical findings in the file, without the line number. Used by [baselines](suppressing.md#baselines). Added in 1.2.0. |
+| `suppression` | object | Only in `suppressed`: `kind` (`comment`, `config` or `baseline`), `reason` (the justification given) and, for ignore comments, `line` (the comment's line). |
 
 ## Order
 

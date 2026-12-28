@@ -9,6 +9,8 @@
 package reporter
 
 import (
+	"fmt"
+
 	"github.com/NamanSharma2112/AgentGuard/internal/findings"
 )
 
@@ -26,6 +28,10 @@ type Report struct {
 	MinSeverity findings.Severity
 	Findings    []findings.Finding
 	Hidden      int
+	// Suppressed are findings an ignore comment, the configuration or a
+	// baseline accepted, at every severity. They are listed separately and
+	// do not count towards the summary or a failing exit status.
+	Suppressed []findings.Finding
 
 	// Rules are the rules the scan applied. Only formats that list rules
 	// (SARIF) use them; the others describe findings alone.
@@ -45,15 +51,44 @@ func NewReport(tool, version, repository string, discovered, scanned int, minSev
 		FilesDiscovered: discovered, FilesScanned: scanned,
 		MinSeverity: minSeverity,
 		Findings:    []findings.Finding{}, // never nil: JSON shows [] rather than null
+		Suppressed:  []findings.Finding{},
 	}
 	for _, f := range all {
-		if f.Severity.AtLeast(minSeverity) {
+		switch {
+		case f.Suppressed():
+			r.Suppressed = append(r.Suppressed, f)
+		case f.Severity.AtLeast(minSeverity):
 			r.Findings = append(r.Findings, f)
-		} else {
+		default:
 			r.Hidden++
 		}
 	}
 	return r
+}
+
+// location is "file:line:column", or less for findings about a whole file.
+func location(f findings.Finding) string {
+	loc := name(f.File)
+	if f.Line > 0 {
+		loc += fmt.Sprintf(":%d", f.Line)
+		if f.Column > 0 {
+			loc += fmt.Sprintf(":%d", f.Column)
+		}
+	}
+	return loc
+}
+
+// suppressedBy says what accepted a suppressed finding, and why.
+func suppressedBy(s *findings.Suppression) string {
+	switch s.Kind {
+	case findings.SuppressedByComment:
+		return fmt.Sprintf("ignore comment on line %d: %s", s.Line, text(s.Reason))
+	case findings.SuppressedByConfig:
+		return "configuration: " + text(s.Reason)
+	case findings.SuppressedByBaseline:
+		return "baseline"
+	}
+	return text(string(s.Kind))
 }
 
 // severities lists the levels from most to least severe, for summaries.

@@ -28,6 +28,8 @@ const (
 	envSARIFFile = "AGENTGUARD_SARIF_FILE"
 	envBase      = "AGENTGUARD_BASE"
 	envAnnotate  = "AGENTGUARD_ANNOTATIONS"
+	envBaseline  = "AGENTGUARD_BASELINE"
+	envComments  = "AGENTGUARD_IGNORE_COMMENTS"
 )
 
 // Scan modes.
@@ -62,6 +64,10 @@ type Inputs struct {
 	Base string
 	// Annotations says whether findings become workflow annotations.
 	Annotations bool
+	// Baseline is the baseline report's absolute path, or "".
+	Baseline string
+	// IgnoreComments says whether agentguard-ignore comments are honored.
+	IgnoreComments bool
 }
 
 // getenv reads an environment variable; os.Getenv in production.
@@ -125,6 +131,19 @@ func parseInputs(env getenv) (*Inputs, error) {
 	case "false":
 	default:
 		errs = append(errs, fmt.Errorf("annotations: invalid value %q: want true or false", a))
+	}
+
+	if b := value(env, envBaseline, ""); b != "" {
+		if in.Baseline, _, err = insideWorkspace(in.Workspace, b); err != nil {
+			errs = append(errs, fmt.Errorf("baseline: %w", err))
+		}
+	}
+	switch c := strings.ToLower(value(env, envComments, "true")); c {
+	case "true":
+		in.IgnoreComments = true
+	case "false":
+	default:
+		errs = append(errs, fmt.Errorf("ignore-comments: invalid value %q: want true or false", c))
 	}
 	return in, errors.Join(errs...)
 }

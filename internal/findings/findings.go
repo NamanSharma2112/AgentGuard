@@ -5,6 +5,8 @@ package findings
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -121,7 +123,63 @@ type Finding struct {
 	// Sanitize, so it is safe to print.
 	Evidence    string
 	Remediation string
+
+	// Fingerprint identifies the finding across scans (see
+	// SetFingerprints). It is empty until set.
+	Fingerprint string
+	// Suppression, when set, says who accepted the finding and why. A
+	// suppressed finding is still reported, but it does not count towards
+	// a failing exit status.
+	Suppression *Suppression
 }
+
+// Suppressed reports whether the finding was accepted and so does not
+// count towards a failing exit status.
+func (f Finding) Suppressed() bool { return f.Suppression != nil }
+
+// SuppressionKind says what accepted a finding.
+type SuppressionKind string
+
+const (
+	// SuppressedByComment is an agentguard-ignore comment in the file.
+	SuppressedByComment SuppressionKind = "comment"
+	// SuppressedByConfig is an ignore entry in the configuration file.
+	SuppressedByConfig SuppressionKind = "config"
+	// SuppressedByBaseline is a baseline of findings accepted earlier.
+	SuppressedByBaseline SuppressionKind = "baseline"
+)
+
+// Suppression records who accepted a finding and why.
+type Suppression struct {
+	Kind SuppressionKind
+	// Reason is the justification given, already sanitized.
+	Reason string
+	// Line is the line of the ignore comment, for SuppressedByComment.
+	Line int
+}
+
+// SetFingerprints sets each finding's Fingerprint. fs must be in canonical
+// order (see Normalize).
+//
+// A fingerprint hashes the rule, the file, and the normalized evidence and
+// detail, plus the finding's position among identical findings in the
+// file. Line numbers are left out on purpose, so a finding keeps its
+// identity when lines above it are added or removed; changing the text a
+// finding is about gives it a new identity. Evidence and detail are
+// already redacted, so a fingerprint is never a hash of a secret alone.
+func SetFingerprints(fs []Finding) {
+	seen := make(map[string]int, len(fs))
+	for i := range fs {
+		f := &fs[i]
+		key := strings.Join([]string{f.RuleID, filepath.ToSlash(f.File), normalizeSpace(f.Evidence), normalizeSpace(f.Detail)}, "\x00")
+		n := seen[key]
+		seen[key] = n + 1
+		sum := sha256.Sum256([]byte(key + "\x00" + fmt.Sprint(n)))
+		f.Fingerprint = hex.EncodeToString(sum[:])
+	}
+}
+
+func normalizeSpace(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 // Normalize sorts findings into their canonical order (file, line, column,
 // rule ID) and removes duplicates: findings from the same rule at the same

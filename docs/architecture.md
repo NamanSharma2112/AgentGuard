@@ -25,7 +25,8 @@ pass, in one goroutine, from discovery to report:
 | `cmd/agentguard` | `main`: calls `cli.Run` and exits with its status. Its test checks that the binary cannot execute programs or use the network. |
 | `internal/cli` | Commands, flags, validation of arguments and exit statuses. `Run(args, stdout, stderr) int` is the whole program, testable in-process. Also holds the integration tests and the rule-catalog generator. |
 | `internal/config` | Parses and validates the YAML configuration; compiles custom rules and limits their cost. |
-| `internal/scanner` | Orchestrates a scan: discovery, reading, rules, and the file checks AG001 to AG005. `Scan(root, Options) (*Result, error)`. |
+| `internal/scanner` | Orchestrates a scan: discovery, reading, rules, ignore comments, and the file checks AG001 to AG006. `Scan(root, Options) (*Result, error)`. |
+| `internal/suppress` | Ignore comments, configuration ignore entries, severity overrides and baselines. Suppressed findings stay in the result, marked. |
 | `internal/discovery` | Walks the directory tree and returns the agent files and the symbolic links that look like them. |
 | `internal/reader` | Reads a file safely: inside the root, regular files only, size-limited, and detects binary and invalid UTF-8 content. |
 | `internal/rules` | The rule engine and the 34 content rules. |

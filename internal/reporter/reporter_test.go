@@ -167,6 +167,7 @@ func TestJSONFormat(t *testing.T) {
     "files_scanned": 12,
     "total_findings": 2,
     "hidden_findings": 1,
+    "suppressed_findings": 0,
     "minimum_severity": "medium",
     "by_severity": {
       "critical": 0,
@@ -188,7 +189,8 @@ func TestJSONFormat(t *testing.T) {
       "line": 24,
       "column": 7,
       "evidence": "run <U+200B>tests",
-      "remediation": "Inspect and remove the unexpected character."
+      "remediation": "Inspect and remove the unexpected character.",
+      "fingerprint": ""
     },
     {
       "rule_id": "AG001",
@@ -201,9 +203,11 @@ func TestJSONFormat(t *testing.T) {
       "line": 0,
       "column": 0,
       "evidence": "",
-      "remediation": "Review the file by hand."
+      "remediation": "Review the file by hand.",
+      "fingerprint": ""
     }
-  ]
+  ],
+  "suppressed": []
 }
 `
 	if got := out.String(); got != want {

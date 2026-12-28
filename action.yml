@@ -35,6 +35,20 @@ inputs:
       request cannot change the configuration that scans it.
     required: false
     default: ""
+  baseline:
+    description: >-
+      Path of a baseline, an AgentGuard JSON report of findings you accept,
+      relative to the repository root. Only findings not in it count. For
+      pull requests it is read from the base commit, like config.
+    required: false
+    default: ""
+  ignore-comments:
+    description: >-
+      Honor agentguard-ignore comments in agent files ("true" or "false").
+      In a pull request, a comment counts only if the base branch already
+      accepted the same finding with one.
+    required: false
+    default: "true"
   annotations:
     description: Show findings as annotations on the workflow run and pull request ("true" or "false").
     required: false
@@ -86,8 +100,11 @@ outputs:
     description: Files deleted, of any kind (changed mode only); they are not scanned.
     value: ${{ steps.scan.outputs.deleted-files }}
   findings-total:
-    description: Total number of findings.
+    description: Total number of findings, not counting suppressed ones.
     value: ${{ steps.scan.outputs.findings-total }}
+  findings-suppressed:
+    description: Findings accepted by an ignore comment, the configuration or the baseline.
+    value: ${{ steps.scan.outputs.findings-suppressed }}
   findings-critical:
     description: Critical findings.
     value: ${{ steps.scan.outputs.findings-critical }}
@@ -156,6 +173,8 @@ runs:
         AGENTGUARD_ANNOTATIONS: ${{ inputs.annotations }}
         AGENTGUARD_SARIF_FILE: ${{ inputs.sarif-file }}
         AGENTGUARD_BASE: ${{ inputs.base }}
+        AGENTGUARD_BASELINE: ${{ inputs.baseline }}
+        AGENTGUARD_IGNORE_COMMENTS: ${{ inputs.ignore-comments }}
       run: |
         "$AGENTGUARD_BIN" || true
 

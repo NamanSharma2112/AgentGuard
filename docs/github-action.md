@@ -90,6 +90,8 @@ repository. Third-party actions it uses are pinned to full commit IDs.
 | `scan-mode` | `full` | `full`: every agent file. `changed`: only agent files the pull request or push changed. See [Scan modes](#scan-modes). |
 | `fail-on` | `high` | Fail if any finding is at or above `critical`, `high`, `medium`, `low` or `info`; `none` never fails on findings. |
 | `config` | none | AgentGuard configuration file, relative to the repository root. See [Configuration](#configuration-and-custom-rules). |
+| `baseline` | none | A [baseline](suppressing.md#baselines): an AgentGuard JSON report of accepted findings, relative to the repository root. Read from the base commit for pull requests, like `config`. |
+| `ignore-comments` | `true` | Honor [ignore comments](suppressing.md#ignore-comments). In a pull request, a comment counts only if the base branch already accepts the same finding with one. |
 | `annotations` | `true` | Show findings as annotations. |
 | `sarif-file` | runner temp directory | Where to write the SARIF report, relative to the repository root. |
 | `upload-sarif` | `false` | Upload the SARIF report to code scanning. Needs `security-events: write`. |
@@ -109,7 +111,8 @@ Action with exit status 2 and an error annotation naming every invalid input.
 | `files-discovered` | Agent files found (in `changed` mode, among the changed files). |
 | `files-scanned` | Agent files whose content was checked. |
 | `changed-files`, `deleted-files` | Files of any kind added or modified, and deleted (`changed` mode only). |
-| `findings-total` | All findings. |
+| `findings-total` | All findings, not counting suppressed ones. |
+| `findings-suppressed` | Findings accepted by an ignore comment, the configuration or the baseline. |
 | `findings-critical`, `findings-high`, `findings-medium`, `findings-low`, `findings-info` | Findings by severity. |
 | `sarif-file` | Path of the SARIF report. |
 

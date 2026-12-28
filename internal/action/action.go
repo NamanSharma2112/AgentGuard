@@ -8,7 +8,9 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -18,7 +20,9 @@ import (
 	"github.com/NamanSharma2112/AgentGuard/internal/findings"
 	"github.com/NamanSharma2112/AgentGuard/internal/gitdiff"
 	"github.com/NamanSharma2112/AgentGuard/internal/reporter"
+	"github.com/NamanSharma2112/AgentGuard/internal/rules"
 	"github.com/NamanSharma2112/AgentGuard/internal/scanner"
+	"github.com/NamanSharma2112/AgentGuard/internal/suppress"
 )
 
 // Exit statuses, the same as the command line's: a CI job can tell "the
@@ -81,7 +85,7 @@ func Run(env func(string) string, stdout, stderr io.Writer) int {
 			sanitizeKeepNewlines(o.Err.Error(), 600))
 	}
 	if o.Result != nil && (o.Inputs == nil || o.Inputs.Annotations) {
-		writeAnnotations(stdout, o.Result.Findings, o.Report.URIPrefix)
+		writeAnnotations(stdout, o.Report.Findings, o.Report.URIPrefix)
 	}
 
 	if p := strings.TrimSpace(env("GITHUB_OUTPUT")); p != "" {
@@ -109,7 +113,7 @@ func outputs(o *Outcome) [][2]string {
 		return out
 	}
 	c := map[findings.Severity]int{}
-	for _, f := range o.Result.Findings {
+	for _, f := range o.Report.Findings {
 		c[f.Severity]++
 	}
 	changed, deleted := "", ""
@@ -122,7 +126,8 @@ func outputs(o *Outcome) [][2]string {
 		[2]string{"files-scanned", strconv.Itoa(o.Report.FilesScanned)},
 		[2]string{"changed-files", changed},
 		[2]string{"deleted-files", deleted},
-		[2]string{"findings-total", strconv.Itoa(len(o.Result.Findings))},
+		[2]string{"findings-total", strconv.Itoa(len(o.Report.Findings))},
+		[2]string{"findings-suppressed", strconv.Itoa(len(o.Report.Suppressed))},
 		[2]string{"findings-critical", strconv.Itoa(c[findings.SeverityCritical])},
 		[2]string{"findings-high", strconv.Itoa(c[findings.SeverityHigh])},
 		[2]string{"findings-medium", strconv.Itoa(c[findings.SeverityMedium])},
@@ -171,6 +176,13 @@ func run(ctx context.Context, env getenv, stderr io.Writer) *Outcome {
 			return fail(status, err)
 		}
 	}
+	var baseline *suppress.Baseline
+	if in.Baseline != "" {
+		var status int
+		if baseline, status, err = loadBaseline(ctx, in, o); err != nil {
+			return fail(status, err)
+		}
+	}
 	if info, err := os.Stat(in.Root); err != nil || !info.IsDir() {
 		return fail(ExitUsage, fmt.Errorf("path %q is not a directory in the repository checkout", in.RootRel))
 	}
@@ -210,14 +222,19 @@ func run(ctx context.Context, env getenv, stderr io.Writer) *Outcome {
 
 	applied := cfg.Rules()
 	res, err := scanner.Scan(in.Root, scanner.Options{
-		MaxFileSize:  cfg.MaxFileSize,
-		ExcludedDirs: cfg.ExcludedDirs,
-		Rules:        applied,
-		Only:         only,
+		MaxFileSize:    cfg.MaxFileSize,
+		ExcludedDirs:   cfg.ExcludedDirs,
+		Rules:          applied,
+		Only:           only,
+		IgnoreComments: in.IgnoreComments,
 	})
 	if err != nil {
 		return fail(ExitError, fmt.Errorf("scan failed: %w", err))
 	}
+	if in.IgnoreComments && isPullRequestEvent(o.Event.Name) {
+		o.Warnings = append(o.Warnings, requireCommentsInBase(ctx, in, cmpOr(in.Base, o.Event.Base), applied, cfg.MaxFileSize, res.Findings)...)
+	}
+	cli.ApplyPolicy(res.Findings, cfg, baseline)
 	o.Result = res
 	o.Report = reporter.NewReport("agentguard", cli.Version(), repositoryName(env, in),
 		len(res.Files), res.Scanned, findings.SeverityInfo, res.Findings)
@@ -229,15 +246,109 @@ func run(ctx context.Context, env getenv, stderr io.Writer) *Outcome {
 	}
 
 	o.Status = ExitOK
-	if in.FailOn != 0 {
-		for _, f := range res.Findings {
-			if f.Severity.AtLeast(in.FailOn) {
-				o.Status = ExitFindings
-				break
-			}
-		}
+	if cli.Fails(res.Findings, in.FailOn) {
+		o.Status = ExitFindings
 	}
 	return o
+}
+
+// requireCommentsInBase withdraws the suppressions of ignore comments that
+// the pull request itself added or changed, and returns a warning for each.
+//
+// An ignore comment is written in the scanned file, so a pull request
+// could otherwise silence the findings of its own changes. A suppression is
+// kept only if the base commit's version of the file has an ignore comment
+// accepting the same finding: same rule and same text, wherever the lines
+// moved. New and edited comments take effect once merged, like the
+// configuration and the baseline.
+func requireCommentsInBase(ctx context.Context, in *Inputs, base string, applied []rules.Rule, maxSize int64, fs []findings.Finding) []string {
+	byFile := map[string][]int{}
+	for i, f := range fs {
+		if f.Suppression != nil && f.Suppression.Kind == findings.SuppressedByComment {
+			byFile[f.File] = append(byFile[f.File], i)
+		}
+	}
+	files := make([]string, 0, len(byFile))
+	for file := range byFile {
+		files = append(files, file)
+	}
+	slices.Sort(files)
+
+	var warnings []string
+	for _, file := range files {
+		accepted := map[string]bool{}
+		if base != "" {
+			data, err := gitdiff.ReadFile(ctx, in.Workspace, base, path.Join(in.RootRel, file), int(maxSize), gitdiff.Options{Fetch: true})
+			if err == nil {
+				before := rules.Run(applied, file, data)
+				scanner.ApplyIgnoreComments(file, data, before)
+				findings.SetFingerprints(before)
+				for _, f := range before {
+					if f.Suppression != nil && f.Suppression.Kind == findings.SuppressedByComment {
+						accepted[f.Fingerprint] = true
+					}
+				}
+			}
+		}
+		for _, i := range byFile[file] {
+			f := &fs[i]
+			if accepted[f.Fingerprint] {
+				continue
+			}
+			warnings = append(warnings, fmt.Sprintf("%s: the ignore comment on line %d for %s is not in the base branch, so it applies only after this change is merged",
+				path.Join(in.RootRel, file), f.Suppression.Line, f.RuleID))
+			f.Suppression = nil
+		}
+	}
+	return warnings
+}
+
+// loadBaseline loads the baseline report named by the baseline input. Like
+// the configuration, it is read from the base commit for pull requests, so
+// a pull request cannot accept its own findings by editing the baseline.
+func loadBaseline(ctx context.Context, in *Inputs, o *Outcome) (*suppress.Baseline, int, error) {
+	_, rel, _ := insideWorkspace(in.Workspace, in.Baseline)
+	var data []byte
+	if isPullRequestEvent(o.Event.Name) {
+		base := cmpOr(in.Base, o.Event.Base)
+		if base == "" {
+			return nil, ExitError, fmt.Errorf("baseline %q: the %s event has no base commit to read it from; "+
+				"AgentGuard does not read it from the pull request's own files", rel, o.Event.Name)
+		}
+		var err error
+		data, err = gitdiff.ReadFile(ctx, in.Workspace, base, rel, suppress.MaxBaselineSize, gitdiff.Options{Fetch: true})
+		if errors.Is(err, gitdiff.ErrNotFound) {
+			o.Warnings = append(o.Warnings, fmt.Sprintf("baseline %q does not exist in the base commit, so no baseline is used; "+
+				"a pull request cannot add or change the baseline that scans it", rel))
+			return nil, ExitOK, nil
+		}
+		if err != nil {
+			return nil, ExitError, fmt.Errorf("read baseline %q from the base commit: %w", rel, err)
+		}
+		rel += " (base commit)"
+	} else {
+		root, err := os.OpenRoot(in.Workspace)
+		if err != nil {
+			return nil, ExitError, err
+		}
+		defer root.Close()
+		f, err := root.Open(filepath.FromSlash(rel))
+		if err != nil {
+			return nil, ExitUsage, fmt.Errorf("baseline: %w", err)
+		}
+		defer f.Close()
+		if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+			return nil, ExitUsage, fmt.Errorf("baseline %q is not a regular file", rel)
+		}
+		if data, err = io.ReadAll(io.LimitReader(f, suppress.MaxBaselineSize+1)); err != nil {
+			return nil, ExitError, fmt.Errorf("read baseline %q: %w", rel, err)
+		}
+	}
+	b, err := suppress.ReadBaseline(fmt.Sprintf("%q", rel), data)
+	if err != nil {
+		return nil, ExitUsage, err
+	}
+	return b, ExitOK, nil
 }
 
 // writeSARIF writes the SARIF report to in.SARIFFile. The file may be

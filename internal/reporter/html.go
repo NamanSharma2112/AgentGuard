@@ -26,23 +26,25 @@ func HTML(w io.Writer, r Report) error {
 		data.Counts = append(data.Counts, htmlCount{Label: s.String(), Class: lower(s), N: c[s]})
 	}
 	for _, f := range r.Findings {
-		loc := name(f.File)
-		if f.Line > 0 {
-			loc += fmt.Sprintf(":%d", f.Line)
-			if f.Column > 0 {
-				loc += fmt.Sprintf(":%d", f.Column)
-			}
-		}
 		data.Findings = append(data.Findings, htmlFinding{
 			Severity:    f.Severity.String(),
 			Class:       lower(f.Severity),
 			Confidence:  f.Confidence.String(),
 			RuleID:      name(f.RuleID),
 			Title:       name(f.Title),
-			Location:    loc,
+			Location:    location(f),
 			Reason:      text(cmp.Or(f.Detail, f.Description)),
 			Evidence:    text(f.Evidence),
 			Remediation: text(f.Remediation),
+		})
+	}
+	for _, f := range r.Suppressed {
+		data.Suppressed = append(data.Suppressed, htmlSuppressed{
+			Severity: f.Severity.String(),
+			RuleID:   name(f.RuleID),
+			Title:    name(f.Title),
+			Location: location(f),
+			By:       suppressedBy(f.Suppression),
 		})
 	}
 
@@ -55,9 +57,14 @@ func HTML(w io.Writer, r Report) error {
 }
 
 type htmlData struct {
-	Report   Report
-	Counts   []htmlCount
-	Findings []htmlFinding
+	Report     Report
+	Counts     []htmlCount
+	Findings   []htmlFinding
+	Suppressed []htmlSuppressed
+}
+
+type htmlSuppressed struct {
+	Severity, RuleID, Title, Location, By string
 }
 
 type htmlCount struct {
@@ -100,6 +107,9 @@ code{font:13px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:#
 .medium{border-left-color:#b26a00}.medium .sev{background:#b26a00}
 .low{border-left-color:#2f6fc6}.low .sev{background:#2f6fc6}
 .note{color:#5b6778;font-size:13px;margin-top:32px}
+table{border-collapse:collapse;width:100%;background:#fff;border:1px solid #dde2e8;border-radius:8px;font-size:14px}
+th,td{text-align:left;padding:6px 10px;border-bottom:1px solid #eef1f4;vertical-align:top;overflow-wrap:anywhere}
+th{color:#5b6778;font-weight:600}
 </style>
 </head>
 <body>
@@ -120,6 +130,13 @@ code{font:13px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:#
 </dl>
 </section>
 {{else}}<p>No findings.</p>
+{{end}}
+{{if .Suppressed}}<h2>Suppressed ({{len .Suppressed}})</h2>
+<p class="meta">Accepted by an ignore comment, the configuration or a baseline. They are listed here but do not count.</p>
+<table>
+<tr><th>Severity</th><th>Rule</th><th>Location</th><th>Accepted by</th></tr>
+{{range .Suppressed}}<tr><td>{{.Severity}}</td><td><code>{{.RuleID}}</code> {{.Title}}</td><td><code>{{.Location}}</code></td><td>{{.By}}</td></tr>
+{{end}}</table>
 {{end}}
 <p class="note">AgentGuard reports suspicious indicators in AI agent instruction and configuration files. A report with no findings does not prove a repository is safe. Evidence excerpts are shortened, and credentials in them are redacted.</p>
 </main>

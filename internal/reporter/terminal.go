@@ -51,6 +51,7 @@ func Terminal(w io.Writer, r Report) error {
 		fmt.Fprintln(b, "No findings.")
 		fmt.Fprintln(b)
 	}
+	writeSuppressed(b, r.Suppressed)
 
 	fmt.Fprintln(b, separator)
 	fmt.Fprintln(b, "Summary")
@@ -66,6 +67,9 @@ func Terminal(w io.Writer, r Report) error {
 	if r.Hidden > 0 {
 		fmt.Fprintf(b, "Not shown: %d %s below %s\n",
 			r.Hidden, plural(r.Hidden, "finding", "findings"), r.MinSeverity)
+	}
+	if n := len(r.Suppressed); n > 0 {
+		fmt.Fprintf(b, "Suppressed: %d %s (not counted)\n", n, plural(n, "finding", "findings"))
 	}
 	if len(r.Findings) == 0 && r.Hidden == 0 {
 		fmt.Fprintln(b)
@@ -96,6 +100,38 @@ func writeFinding(b *bufio.Writer, f findings.Finding) {
 	if f.Remediation != "" {
 		field(b, "Fix", text(f.Remediation))
 	}
+}
+
+// maxSuppressedListed bounds the suppressed findings listed one per line.
+const maxSuppressedListed = 50
+
+// writeSuppressed lists findings accepted by ignore comments or the
+// configuration, one line each, so an ignore comment someone added cannot
+// make a finding disappear without a trace. Findings accepted by a
+// baseline are counted: a baseline can hold hundreds, and it was chosen
+// explicitly by whoever ran the scan.
+func writeSuppressed(b *bufio.Writer, fs []findings.Finding) {
+	if len(fs) == 0 {
+		return
+	}
+	fmt.Fprintln(b, "Suppressed (reported, not counted):")
+	listed, baseline := 0, 0
+	for _, f := range fs {
+		if f.Suppression.Kind == findings.SuppressedByBaseline {
+			baseline++
+			continue
+		}
+		if listed++; listed <= maxSuppressedListed {
+			fmt.Fprintf(b, "  %-8s %s  %s  %s\n", f.Severity, name(f.RuleID), location(f), suppressedBy(f.Suppression))
+		}
+	}
+	if listed > maxSuppressedListed {
+		fmt.Fprintf(b, "  ... and %d more\n", listed-maxSuppressedListed)
+	}
+	if baseline > 0 {
+		fmt.Fprintf(b, "  %d %s in the baseline\n", baseline, plural(baseline, "finding", "findings"))
+	}
+	fmt.Fprintln(b)
 }
 
 func field(b *bufio.Writer, label, value string) {

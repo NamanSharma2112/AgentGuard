@@ -19,6 +19,7 @@ import (
 	"github.com/NamanSharma2112/AgentGuard/internal/findings"
 	"github.com/NamanSharma2112/AgentGuard/internal/reader"
 	"github.com/NamanSharma2112/AgentGuard/internal/rules"
+	"github.com/NamanSharma2112/AgentGuard/internal/suppress"
 )
 
 // Options configure a scan. The zero value uses the defaults.
@@ -48,6 +49,11 @@ type Options struct {
 	// after context.WithTimeout), Scan stops between files and returns the
 	// context's error rather than a partial result.
 	Context context.Context
+	// IgnoreComments makes agentguard-ignore comments in Markdown and text
+	// agent files suppress the findings they cover (see package suppress),
+	// and reports comments that cannot be used (AG006). Off by default:
+	// the comments are written by whoever controls the scanned files.
+	IgnoreComments bool
 }
 
 // Result is the outcome of a scan.
@@ -57,7 +63,8 @@ type Result struct {
 	Files []string
 	// Scanned counts the files whose content the rules inspected.
 	Scanned int
-	// Findings are in canonical order (see findings.Normalize).
+	// Findings are in canonical order (see findings.Normalize), with
+	// fingerprints set. Suppressed findings are included, marked.
 	Findings []findings.Finding
 }
 
@@ -126,11 +133,36 @@ func Scan(root string, opts Options) (*Result, error) {
 		}
 		// Unusual content is still scanned: instructions can hide next to
 		// a NUL byte as easily as anywhere else.
-		all = append(all, rules.Run(opts.Rules, name, f.Content)...)
+		found := rules.Run(opts.Rules, name, f.Content)
+		if opts.IgnoreComments {
+			found = append(found, ApplyIgnoreComments(name, f.Content, found)...)
+		}
+		all = append(all, found...)
 		result.Scanned++
 	}
 	result.Findings = findings.Normalize(all)
+	findings.SetFingerprints(result.Findings)
 	return result, nil
+}
+
+// ApplyIgnoreComments marks the findings of one file that its
+// agentguard-ignore comments cover, and returns a finding (AG006) for each
+// comment that cannot be used. Only Markdown and text instruction files
+// take ignore comments: JSON has no comments, and text shaped like one
+// inside a JSON string must not silence anything.
+func ApplyIgnoreComments(name string, content []byte, fs []findings.Finding) []findings.Finding {
+	if rules.TargetOf(name) != rules.TargetInstructions {
+		return nil
+	}
+	comments, problems := suppress.ParseComments(string(content))
+	suppress.ApplyComments(fs, comments)
+	var out []findings.Finding
+	for _, p := range problems {
+		f := fileFinding(ruleBadIgnore, name, p.Detail)
+		f.Line, f.Column, f.Evidence = p.Line, p.Column, rules.RedactSecrets(p.Text)
+		out = append(out, f)
+	}
+	return out
 }
 
 func readFailure(name string, err error) findings.Finding {
@@ -233,6 +265,15 @@ var (
 		Description: "The file contains byte sequences that are not valid UTF-8. Different tools repair or display them differently, so what a reviewer sees may differ from what the agent receives. The content was still scanned.",
 		Remediation: "Re-save the file as UTF-8.",
 	}
+	ruleBadIgnore = rules.Rule{
+		ID:          "AG006",
+		Title:       "Ignore comment cannot be used",
+		Category:    rules.CategoryCoverage,
+		Severity:    findings.SeverityLow,
+		Confidence:  findings.ConfidenceHigh,
+		Description: "An agentguard-ignore comment is malformed: it names no rule, gives no reason, is not closed, covers no line, or ends a block that was never started. It suppresses nothing, so the findings it was meant for are reported as usual.",
+		Remediation: "Write it as <!-- agentguard-ignore AG401: why this is safe --> directly above the line it is for, or pair agentguard-ignore-start with agentguard-ignore-end.",
+	}
 	ruleSymlink = rules.Rule{
 		ID:          "AG005",
 		Title:       "Agent file or folder is a symbolic link",
@@ -247,5 +288,5 @@ var (
 // FileRules describes the findings the scanner reports about files it
 // could not fully inspect, for listing alongside the detection rules.
 func FileRules() []rules.Rule {
-	return []rules.Rule{ruleTooLarge, ruleUnreadable, ruleBinary, ruleInvalidUTF8, ruleSymlink}
+	return []rules.Rule{ruleTooLarge, ruleUnreadable, ruleBinary, ruleInvalidUTF8, ruleSymlink, ruleBadIgnore}
 }

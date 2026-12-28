@@ -30,6 +30,8 @@ import (
 	"github.com/NamanSharma2112/AgentGuard/internal/findings"
 	"github.com/NamanSharma2112/AgentGuard/internal/reader"
 	"github.com/NamanSharma2112/AgentGuard/internal/rules"
+	"github.com/NamanSharma2112/AgentGuard/internal/scanner"
+	"github.com/NamanSharma2112/AgentGuard/internal/suppress"
 )
 
 // Limits on a configuration file. Pattern cost is counted in compiled
@@ -45,6 +47,9 @@ const (
 	MaxTotalCost     = 3000 // compiled instructions in all enabled patterns
 
 	maxExcludedDirs  = 100
+	maxIgnores       = 100 // ignore entries
+	maxIgnoreRules   = 50  // rule IDs in one ignore entry
+	maxIgnorePaths   = 100 // path patterns in one ignore entry
 	maxNameLength    = 100
 	maxTextLength    = 1000 // description and remediation
 	supportedVersion = 1
@@ -60,6 +65,10 @@ type Config struct {
 	CustomRules []rules.Rule
 	// DisabledRules are the IDs of custom rules with "enabled: false".
 	DisabledRules []string
+	// Ignores accept findings by rule and path, each for a stated reason.
+	Ignores []suppress.Ignore
+	// Severity overrides the severity of rules' findings, by rule ID.
+	Severity map[string]findings.Severity
 }
 
 // Default returns the configuration used when no file is given.
@@ -159,7 +168,7 @@ func (p *parser) err() error {
 
 func (p *parser) config(root *yaml.Node) *Config {
 	cfg := Default()
-	fields, ok := p.mapping(root, "the configuration", "version", "scan", "rules")
+	fields, ok := p.mapping(root, "the configuration", "version", "scan", "rules", "ignore", "severity")
 	if !ok {
 		return cfg
 	}
@@ -175,7 +184,176 @@ func (p *parser) config(root *yaml.Node) *Config {
 	if list, ok := fields["rules"]; ok {
 		p.rules(list, cfg)
 	}
+	// Ignore entries and overrides may name custom rules, so they are read
+	// after the rules.
+	known := knownRuleIDs(cfg)
+	if list, ok := fields["ignore"]; ok {
+		p.ignores(list, cfg, known)
+	}
+	if m, ok := fields["severity"]; ok {
+		p.severity(m, cfg, known)
+	}
 	return cfg
+}
+
+// knownRuleIDs returns the upper-cased IDs of the file checks, the built-in
+// rules and the configuration's custom rules, enabled or not.
+func knownRuleIDs(cfg *Config) map[string]bool {
+	known := make(map[string]bool)
+	for _, r := range append(append(scanner.FileRules(), rules.Builtin()...), cfg.CustomRules...) {
+		known[strings.ToUpper(r.ID)] = true
+	}
+	for _, id := range cfg.DisabledRules {
+		known[strings.ToUpper(id)] = true
+	}
+	return known
+}
+
+// ruleID reads one rule ID and checks that it names a rule.
+func (p *parser) ruleID(n *yaml.Node, label string, known map[string]bool) (string, bool) {
+	id, ok := p.text(n, label)
+	switch {
+	case !ok:
+		return "", false
+	case !known[strings.ToUpper(id)]:
+		p.errorf(n, "%s: no rule has the ID %q; run 'agentguard rules list' to see them", label, clean(id))
+		return "", false
+	}
+	return id, true
+}
+
+// ignores reads the ignore list:
+//
+//	ignore:
+//	  - rules: [AG401, AG402]
+//	    paths: ["docs/security/**"]   # optional; default: every file
+//	    reason: Security docs quote real attacks.
+func (p *parser) ignores(n *yaml.Node, cfg *Config, known map[string]bool) {
+	items, ok := p.sequence(n, "ignore")
+	if !ok {
+		return
+	}
+	if len(items) > maxIgnores {
+		p.errorf(n, "ignore lists %d entries; the limit is %d", len(items), maxIgnores)
+		return
+	}
+	for i, item := range items {
+		label := fmt.Sprintf("ignore[%d]", i)
+		fields, ok := p.mapping(item, label, "rules", "paths", "reason")
+		if !ok {
+			continue
+		}
+		errCount := len(p.errs)
+		var ig suppress.Ignore
+
+		switch v, ok := fields["rules"]; {
+		case !ok:
+			p.errorf(item, "%s: missing \"rules\", the rule IDs to ignore", label)
+		case v.Kind == yaml.ScalarNode:
+			if id, ok := p.ruleID(v, label+".rules", known); ok {
+				ig.Rules = append(ig.Rules, id)
+			}
+		default:
+			ids, ok := p.sequence(v, label+".rules")
+			switch {
+			case !ok:
+			case len(ids) == 0:
+				p.errorf(v, "%s: rules is empty; name at least one rule", label)
+			case len(ids) > maxIgnoreRules:
+				p.errorf(v, "%s: rules lists %d IDs; the limit is %d", label, len(ids), maxIgnoreRules)
+			default:
+				for _, idNode := range ids {
+					if id, ok := p.ruleID(idNode, label+".rules", known); ok {
+						ig.Rules = append(ig.Rules, id)
+					}
+				}
+			}
+		}
+
+		if v, ok := fields["paths"]; ok {
+			patterns, ok := p.sequence(v, label+".paths")
+			switch {
+			case !ok:
+			case len(patterns) == 0:
+				p.errorf(v, "%s: paths is empty; leave it out to ignore the rules in every file", label)
+			case len(patterns) > maxIgnorePaths:
+				p.errorf(v, "%s: paths lists %d patterns; the limit is %d", label, len(patterns), maxIgnorePaths)
+			default:
+				for _, pn := range patterns {
+					pattern, ok := p.text(pn, label+".paths")
+					if !ok {
+						continue
+					}
+					if err := suppress.CheckPattern(pattern); err != nil {
+						p.errorf(pn, "%s: path pattern %q: %v", label, clean(pattern), err)
+						continue
+					}
+					ig.Paths = append(ig.Paths, pattern)
+				}
+			}
+		}
+
+		switch v, ok := fields["reason"]; {
+		case !ok:
+			p.errorf(item, "%s: missing \"reason\"; say why these findings are safe to ignore", label)
+		default:
+			reason, ok := p.text(v, label+".reason")
+			reason = strings.TrimSpace(reason)
+			switch {
+			case !ok:
+			case reason == "":
+				p.errorf(v, "%s: reason is empty", label)
+			case len(reason) > suppress.MaxReasonLength:
+				p.errorf(v, "%s: reason is %d bytes; the limit is %d", label, len(reason), suppress.MaxReasonLength)
+			default:
+				ig.Reason = findings.Sanitize(reason, suppress.MaxReasonLength)
+			}
+		}
+		if len(p.errs) == errCount {
+			cfg.Ignores = append(cfg.Ignores, ig)
+		}
+	}
+}
+
+// severity reads severity overrides:
+//
+//	severity:
+//	  AG603: high
+func (p *parser) severity(n *yaml.Node, cfg *Config, known map[string]bool) {
+	if !p.notAlias(n, "severity") {
+		return
+	}
+	if n.Kind != yaml.MappingNode {
+		p.errorf(n, "severity must be a mapping of rule IDs to severities, such as \"AG603: high\"")
+		return
+	}
+	cfg.Severity = make(map[string]findings.Severity)
+	seen := make(map[string]int)
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		key, value := n.Content[i], n.Content[i+1]
+		if !p.notAlias(key, "severity") || !p.notAlias(value, "severity") {
+			continue
+		}
+		id, ok := p.ruleID(key, "severity", known)
+		if !ok {
+			continue
+		}
+		if line, dup := seen[strings.ToUpper(id)]; dup {
+			p.errorf(key, "severity: rule %q is listed twice (first on line %d)", clean(id), line)
+			continue
+		}
+		seen[strings.ToUpper(id)] = key.Line
+		text, ok := p.text(value, "severity."+id)
+		if !ok {
+			continue
+		}
+		level, err := findings.ParseSeverity(text)
+		if err != nil {
+			p.errorf(value, "severity.%s: %q must be one of info, low, medium, high, critical", clean(id), clean(text))
+			continue
+		}
+		cfg.Severity[id] = level
+	}
 }
 
 func (p *parser) scan(n *yaml.Node, cfg *Config) {
