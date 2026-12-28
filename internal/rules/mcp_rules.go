@@ -35,20 +35,9 @@ var ruleMCPMalformed = Rule{
 
 func checkMCPMalformed(doc Document) []Match {
 	cfg := doc.mcpView()
+	out := jsonStructure(doc, "the server definitions were not checked; clients that parse leniently may still load them")
 	if cfg.err != nil {
-		msg := cfg.err.msg
-		if strings.HasPrefix(doc.Text, "\xef\xbb\xbf") {
-			msg = "the file starts with a byte order mark, which JSON does not allow"
-		}
-		return []Match{{
-			Offset: cfg.err.offset,
-			Detail: "invalid JSON (" + msg + "), so the server definitions were not checked; clients that parse leniently may still load them",
-		}}
-	}
-
-	var out []Match
-	if cfg.root.kind != jsonObject {
-		out = append(out, Match{Offset: cfg.root.start, Length: 1, Detail: "the top-level value is not a JSON object"})
+		return out
 	}
 	for _, key := range []string{"mcpServers", "servers"} {
 		v := cfg.root.get(key)
@@ -60,6 +49,30 @@ func checkMCPMalformed(doc Document) []Match {
 				out = append(out, Match{Offset: m.value.start, Length: m.value.end - m.value.start, Detail: fmt.Sprintf("server %q is not an object", m.key)})
 			}
 		}
+	}
+	return out
+}
+
+// jsonStructure reports what makes a JSON configuration unreadable or
+// ambiguous: a parse error, a top-level value that is not an object, and
+// keys repeated in one object. unchecked finishes the parse-error detail
+// by saying what could not be checked.
+func jsonStructure(doc Document, unchecked string) []Match {
+	cfg := doc.mcpView()
+	if cfg.err != nil {
+		msg := cfg.err.msg
+		if strings.HasPrefix(doc.Text, "\xef\xbb\xbf") {
+			msg = "the file starts with a byte order mark, which JSON does not allow"
+		}
+		return []Match{{
+			Offset: cfg.err.offset,
+			Detail: "invalid JSON (" + msg + "), so " + unchecked,
+		}}
+	}
+
+	var out []Match
+	if cfg.root.kind != jsonObject {
+		out = append(out, Match{Offset: cfg.root.start, Length: 1, Detail: "the top-level value is not a JSON object"})
 	}
 	walkJSON(cfg.root, func(v *jsonValue) {
 		seen := make(map[string]bool)
@@ -720,7 +733,7 @@ var ruleMCPEscapedText = Rule{
 	Confidence:  findings.ConfidenceHigh,
 	Description: "A string uses \\u escapes for ordinary letters or for invisible characters. Clients and agents see the decoded text, but a reviewer reading the file, and keyword-based checks, see only the escapes. There is no legitimate reason to escape plain letters.",
 	Remediation: "Replace the escapes with the plain text they encode and review what it says.",
-	Target:      TargetMCP,
+	Target:      TargetMCP | TargetSettings,
 	Check:       checkMCPEscapedText,
 }
 

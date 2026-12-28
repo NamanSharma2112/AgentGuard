@@ -4,6 +4,25 @@ All notable changes to AgentGuard's command line, GitHub Action and npm
 package. Versions follow [semantic versioning](https://semver.org); see
 [docs/releasing.md](docs/releasing.md).
 
+## 1.2.0 (unreleased)
+
+### Added
+
+- **More agent files.** AgentGuard now also scans `GEMINI.md`, Claude Code
+  settings (`.claude/settings.json`, `.claude/settings.local.json`), slash
+  commands (`.claude/commands/`) and subagents (`.claude/agents/`), MCP
+  servers for VS Code (`.vscode/mcp.json`), Cursor (`.cursor/mcp.json`) and
+  Gemini CLI (`.gemini/settings.json`), GitHub Copilot instruction, prompt,
+  chat mode and agent files under `.github/`, `.cursorrules`, Windsurf rules
+  (`.windsurfrules`, `.windsurf/rules/`) and Cline rules (`.clinerules`).
+- **Claude Code settings rules (AG701 to AG707):** malformed or ambiguous
+  settings, hooks and helpers that run shell commands by themselves,
+  permission prompts turned off (`bypassPermissions`), broad command
+  permissions such as `Bash` or `Bash(python3:*)`, project MCP servers
+  approved in advance, traffic sent to another API endpoint or proxy or
+  with certificate checks off, and secrets written in the settings.
+  AG608 (text hidden with JSON escapes) now also checks these files.
+
 ## 1.1.0
 
 ### Added

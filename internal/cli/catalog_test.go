@@ -44,6 +44,7 @@ var catalogGroups = []struct{ prefix, title string }{
 	{"AG4", "Prompt injection"},
 	{"AG5", "Exfiltration and dangerous commands"},
 	{"AG6", "MCP configuration"},
+	{"AG7", "Agent settings"},
 }
 
 func renderCatalog() string {
@@ -64,7 +65,10 @@ disguised with invisible or look-alike characters is raised to high
 confidence. See [Severity and confidence](../README.md#severity-and-confidence).
 
 "Applies to" is the kind of file the rule reads: **all** agent files,
-**instructions** (Markdown instruction files) or **mcp** (` + "`.mcp.json`" + `).
+**instructions** (Markdown and other text instruction files), **mcp** (MCP
+server configuration: ` + "`.mcp.json`, `.vscode/mcp.json`, `.cursor/mcp.json`" + ` and
+` + "`.gemini/settings.json`" + `) or **settings** (Claude Code settings:
+` + "`.claude/settings.json`" + ` and ` + "`.claude/settings.local.json`" + `).
 
 | ID | Severity | Confidence | Title |
 |----|----------|------------|-------|
@@ -80,7 +84,7 @@ confidence. See [Severity and confidence](../README.md#severity-and-confidence).
 			}
 			fmt.Fprintf(&b, "\n### %s\n\n**%s**\n\n", r.ID, r.Title)
 			fmt.Fprintf(&b, "Severity %s, confidence %s, category `%s`, applies to %s.\n\n",
-				r.Severity, r.Confidence, r.Category, r.Target)
+				r.Severity, r.Confidence, r.Category, strings.ReplaceAll(r.Target.String(), "+", " and "))
 			fmt.Fprintf(&b, "%s\n\n", r.Description)
 			fmt.Fprintf(&b, "Fix: %s\n", r.Remediation)
 		}

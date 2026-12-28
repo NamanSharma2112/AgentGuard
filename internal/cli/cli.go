@@ -180,7 +180,13 @@ func (l *listFlag) Set(v string) error { *l = append(*l, v); return nil }
 
 // agentDirs are folders that hold agent configuration. Excluding one hides
 // exactly the files AgentGuard exists to check, so it earns a warning.
-var agentDirs = map[string]bool{".claude": true, ".cursor": true, ".github": true}
+var agentDirs = func() map[string]bool {
+	m := map[string]bool{}
+	for _, dir := range discovery.AgentFolders() {
+		m[dir] = true
+	}
+	return m
+}()
 
 func runScan(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("scan")

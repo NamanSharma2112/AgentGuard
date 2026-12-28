@@ -11,6 +11,7 @@ package rules
 //	AG4xx  Prompt injection
 //	AG5xx  Exfiltration and dangerous commands
 //	AG6xx  MCP configuration
+//	AG7xx  Agent settings (Claude Code)
 func Builtin() []Rule {
 	return []Rule{
 		ruleBidi,
@@ -40,5 +41,12 @@ func Builtin() []Rule {
 		ruleMCPHostAccess,
 		ruleMCPAutoApprove,
 		ruleMCPEscapedText,
+		ruleSettingsMalformed,
+		ruleSettingsCommand,
+		ruleSettingsBypass,
+		ruleSettingsBroadAllow,
+		ruleSettingsMCPApproval,
+		ruleSettingsTraffic,
+		ruleSettingsSecret,
 	}
 }

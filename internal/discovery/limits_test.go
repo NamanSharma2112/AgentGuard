@@ -10,7 +10,7 @@ import (
 // The default exclusions must never hide the folders agents read from.
 func TestDefaultExclusionsKeepAgentFolders(t *testing.T) {
 	for _, dir := range DefaultExcludedDirs() {
-		for _, agent := range []string{".claude", ".cursor", ".github", "skills", "rules"} {
+		for _, agent := range append(AgentFolders(), "skills", "rules", "commands", "agents", "instructions", "prompts") {
 			if dir == agent {
 				t.Errorf("DefaultExcludedDirs contains %q", dir)
 			}

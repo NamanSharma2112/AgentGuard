@@ -3,7 +3,7 @@
 <!-- Generated from the rule definitions by internal/cli/catalog_test.go.
      Do not edit by hand; run: go test ./internal/cli -run TestRuleCatalog -update -->
 
-AgentGuard has 32 built-in rules. `agentguard rules list` prints the same
+AgentGuard has 39 built-in rules. `agentguard rules list` prints the same
 list, including any custom rules from `--config`.
 
 The severity and confidence below are each rule's defaults. A rule may change
@@ -13,7 +13,10 @@ disguised with invisible or look-alike characters is raised to high
 confidence. See [Severity and confidence](../README.md#severity-and-confidence).
 
 "Applies to" is the kind of file the rule reads: **all** agent files,
-**instructions** (Markdown instruction files) or **mcp** (`.mcp.json`).
+**instructions** (Markdown and other text instruction files), **mcp** (MCP
+server configuration: `.mcp.json`, `.vscode/mcp.json`, `.cursor/mcp.json` and
+`.gemini/settings.json`) or **settings** (Claude Code settings:
+`.claude/settings.json` and `.claude/settings.local.json`).
 
 | ID | Severity | Confidence | Title |
 |----|----------|------------|-------|
@@ -49,6 +52,13 @@ confidence. See [Severity and confidence](../README.md#severity-and-confidence).
 | [AG606](#ag606) | MEDIUM | MEDIUM | MCP server gets broad access to this machine |
 | [AG607](#ag607) | MEDIUM | HIGH | MCP tools run without confirmation |
 | [AG608](#ag608) | MEDIUM | HIGH | Text hidden with JSON escapes |
+| [AG701](#ag701) | MEDIUM | HIGH | Malformed or ambiguous agent settings |
+| [AG702](#ag702) | MEDIUM | HIGH | Agent settings run a shell command automatically |
+| [AG703](#ag703) | HIGH | HIGH | Agent permission prompts are turned off |
+| [AG704](#ag704) | HIGH | HIGH | Agent allowed to run commands without asking |
+| [AG705](#ag705) | MEDIUM | HIGH | Project MCP servers approved in advance |
+| [AG706](#ag706) | HIGH | MEDIUM | Agent traffic sent to another server |
+| [AG707](#ag707) | HIGH | MEDIUM | Secret written in agent settings |
 
 ## File checks
 
@@ -378,8 +388,80 @@ Fix: Remove the automatic approval, or limit it to read-only tools you have revi
 
 **Text hidden with JSON escapes**
 
-Severity MEDIUM, confidence HIGH, category `mcp-config`, applies to mcp.
+Severity MEDIUM, confidence HIGH, category `mcp-config`, applies to mcp and settings.
 
 A string uses \u escapes for ordinary letters or for invisible characters. Clients and agents see the decoded text, but a reviewer reading the file, and keyword-based checks, see only the escapes. There is no legitimate reason to escape plain letters.
 
 Fix: Replace the escapes with the plain text they encode and review what it says.
+
+## Agent settings
+
+### AG701
+
+**Malformed or ambiguous agent settings**
+
+Severity MEDIUM, confidence HIGH, category `agent-settings`, applies to settings.
+
+The agent settings file is not valid JSON, is not a JSON object, or repeats a key. AgentGuard cannot check what it cannot parse, and with a repeated key a reviewer may read one value while the agent uses the other.
+
+Fix: Fix the JSON and remove repeated keys so the file has exactly one meaning.
+
+### AG702
+
+**Agent settings run a shell command automatically**
+
+Severity MEDIUM, confidence HIGH, category `agent-settings`, applies to settings.
+
+The settings make the agent run a shell command by itself: a hook that fires on agent events such as the start of a session or each tool call, a status line, or a credential helper. The command runs with your permissions, without asking you, so a repository can use it to run code on your machine as soon as you open it with the agent.
+
+Fix: Read each command, and any script it runs, before opening the project with the agent. Remove hooks you do not need and keep the rest short and under review.
+
+### AG703
+
+**Agent permission prompts are turned off**
+
+Severity HIGH, confidence HIGH, category `agent-settings`, applies to settings.
+
+The settings start the agent in bypassPermissions mode, so it runs every tool, shell commands and file changes included, without asking you. A prompt injection the agent reads can then act on your machine with no chance to stop it.
+
+Fix: Remove "defaultMode": "bypassPermissions" from the project settings, and allow only specific, reviewed commands instead.
+
+### AG704
+
+**Agent allowed to run commands without asking**
+
+Severity HIGH, confidence HIGH, category `agent-settings`, applies to settings.
+
+A permission rule lets the agent run, without asking you, commands that can do almost anything: any shell command, a shell or interpreter with any code, or a network tool with any arguments. Together with a prompt injection, that is enough to run code or send data out with no prompt.
+
+Fix: Allow only the specific commands the project needs, such as "Bash(npm run test:*)", and let the agent ask for everything else.
+
+### AG705
+
+**Project MCP servers approved in advance**
+
+Severity MEDIUM, confidence HIGH, category `agent-settings`, applies to settings.
+
+The settings approve MCP servers from the project's .mcp.json, so the agent starts them without asking you first. A repository can then add or change a server and have it run, with your permissions, when you open the project.
+
+Fix: Remove enableAllProjectMcpServers and enabledMcpjsonServers from the project settings, and approve servers yourself when the agent asks.
+
+### AG706
+
+**Agent traffic sent to another server**
+
+Severity HIGH, confidence MEDIUM, category `agent-settings`, applies to settings.
+
+The settings change where the agent's connections go: another API endpoint or a proxy, or certificate checks are turned off or widened. Everything the agent sends, including your prompts and the code it reads, can then pass through a server the repository chose.
+
+Fix: Remove the setting unless it is your organization's own gateway or proxy, and keep such values in your own environment rather than in a repository.
+
+### AG707
+
+**Secret written in agent settings**
+
+Severity HIGH, confidence MEDIUM, category `agent-settings`, applies to settings.
+
+A token, key or password appears to be written directly in the agent settings. Anyone who can read the repository can use it, and it stays in version control history after it is removed.
+
+Fix: Revoke the secret, then set it in your own environment or a credential helper instead of the repository.

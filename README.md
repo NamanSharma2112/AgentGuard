@@ -2,10 +2,12 @@
 
 AgentGuard is a security scanner, as a command line and a GitHub Action,
 for the files that AI coding agents read as instructions or configuration:
-`AGENTS.md`, `CLAUDE.md`, `SKILL.md`, `.mcp.json`, GitHub Copilot
-instructions and Cursor or Claude rules. It looks for hidden text, prompt injection, credential exfiltration,
-dangerous commands and risky MCP server settings, and reports each finding
-with its file, line and column.
+`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `SKILL.md`, MCP server
+configurations, Claude Code settings and commands, and the rules and
+prompts of GitHub Copilot, Cursor, Windsurf and Cline. It looks for hidden
+text, prompt injection, credential exfiltration, dangerous commands, risky
+MCP servers and agent settings that run commands or skip permission
+prompts, and reports each finding with its file, line and column.
 
 AgentGuard only reads files. It never runs, changes or uploads anything it
 scans, and it never contacts the services a configuration names.
@@ -60,29 +62,37 @@ rarely reviewed with suspicion. Common attacks:
 
 ## Supported files
 
-| File | Where it is found |
-|------|-------------------|
-| `AGENTS.md` | anywhere in the repository |
-| `CLAUDE.md` | anywhere |
-| `SKILL.md` | anywhere (typically `.claude/skills/<name>/SKILL.md`) |
-| `.mcp.json` | anywhere |
-| `copilot-instructions.md` | anywhere (typically `.github/`) |
-| `*.mdc` | inside a `.cursor/rules/` directory |
-| `*.md` | inside a `.claude/rules/` directory |
+| File | Where it is found | Used by |
+|------|-------------------|---------|
+| `AGENTS.md` | anywhere in the repository | many agents |
+| `CLAUDE.md` | anywhere | Claude Code |
+| `GEMINI.md` | anywhere | Gemini CLI |
+| `SKILL.md` | anywhere (typically `.claude/skills/<name>/SKILL.md`) | Agent Skills |
+| `*.md` | inside `.claude/rules/`, `.claude/commands/` or `.claude/agents/` | Claude Code rules, slash commands and subagents |
+| `.claude/settings.json`, `.claude/settings.local.json` | in a `.claude/` folder | Claude Code settings: hooks, permissions, environment |
+| `.mcp.json` | anywhere | Claude Code MCP servers |
+| `mcp.json` | in a `.vscode/` or `.cursor/` folder | VS Code and Cursor MCP servers |
+| `settings.json` | in a `.gemini/` folder | Gemini CLI settings and MCP servers |
+| `copilot-instructions.md` | anywhere (typically `.github/`) | GitHub Copilot |
+| `*.instructions.md`, `*.prompt.md`, `*.chatmode.md`, `*.agent.md` | inside a `.github/` folder | GitHub Copilot instructions, prompts, chat modes and agents |
+| `*.mdc`, `.cursorrules` | inside `.cursor/rules/`; `.cursorrules` anywhere | Cursor |
+| `*.md`, `.windsurfrules` | inside `.windsurf/rules/`; `.windsurfrules` anywhere | Windsurf |
+| `.clinerules` | a file anywhere, or `*.md` and `*.txt` in a `.clinerules/` folder | Cline |
 
 File names are matched case-insensitively. The directories `.git`,
 `node_modules` and `vendor`, and the caches of common build tools (such as
 `.next`, `.venv` and `__pycache__`), are skipped by default; add others with
 `--exclude`. Build output such as `dist` or `build` is scanned unless you
 exclude it, because a skipped directory is invisible to the scan. Symbolic links are never
-followed; a link with an agent file's name is reported instead (AG005).
+followed; a link with an agent file's name, or in an agent folder, is
+reported instead (AG005).
 
 ## Features
 
-- **32 built-in rules** in seven groups: file checks, Unicode and invisible
+- **39 built-in rules** in eight groups: file checks, Unicode and invisible
   characters, hidden content, encoded payloads, prompt injection,
-  exfiltration and dangerous commands, and MCP configuration. See the
-  [rule catalog](docs/rules.md).
+  exfiltration and dangerous commands, MCP configuration, and agent
+  settings. See the [rule catalog](docs/rules.md).
 - **Evasion-aware matching.** Phrases are matched after undoing common
   disguises (zero-width characters inside words, look-alike letters,
   full-width letters), and a disguised phrase is reported with high
@@ -97,6 +107,10 @@ followed; a link with an agent file's name is reported instead (AG005).
   packages and images, hard-coded secrets, plain HTTP, host access,
   auto-approved tools, malformed or ambiguous JSON, and keys disguised with
   JSON escapes.
+- **Claude Code settings analysis:** hooks and helpers that run shell
+  commands by themselves, permission prompts turned off, broad command
+  permissions, MCP servers approved in advance, traffic sent to another API
+  endpoint or proxy, and secrets written in the settings.
 - **Exact locations.** Every finding has a file, line and column.
 - **Secret redaction.** Secrets in evidence are replaced with
   `<redacted, N characters>`, so a report is safe to share.

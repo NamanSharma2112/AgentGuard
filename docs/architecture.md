@@ -28,7 +28,7 @@ pass, in one goroutine, from discovery to report:
 | `internal/scanner` | Orchestrates a scan: discovery, reading, rules, and the file checks AG001 to AG005. `Scan(root, Options) (*Result, error)`. |
 | `internal/discovery` | Walks the directory tree and returns the agent files and the symbolic links that look like them. |
 | `internal/reader` | Reads a file safely: inside the root, regular files only, size-limited, and detects binary and invalid UTF-8 content. |
-| `internal/rules` | The rule engine and the 27 content rules. |
+| `internal/rules` | The rule engine and the 34 content rules. |
 | `internal/findings` | The `Finding` type, severity and confidence, canonical ordering, line and column computation, and the sanitizer. |
 | `internal/reporter` | Formats a `Report` as text or JSON. Knows nothing about scanning. |
 

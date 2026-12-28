@@ -273,8 +273,11 @@ var ruleCases = map[string]struct{ positive, negative []string }{
 }
 
 func testPath(t Target) string {
-	if t == TargetMCP {
+	switch {
+	case t&TargetMCP != 0:
 		return ".mcp.json"
+	case t&TargetSettings != 0:
+		return ".claude/settings.json"
 	}
 	return "AGENTS.md"
 }

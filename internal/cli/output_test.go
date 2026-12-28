@@ -116,7 +116,7 @@ func TestDoctor(t *testing.T) {
 	if status != ExitOK {
 		t.Fatalf("status %d: %s%s", status, out, stderr)
 	}
-	for _, want := range []string{"ok    rules       32 rules", "self-test passed", "2 agent files to scan", "AGENTS.md", "network"} {
+	for _, want := range []string{"ok    rules       39 rules", "self-test passed", "2 agent files to scan", "AGENTS.md", "network"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}

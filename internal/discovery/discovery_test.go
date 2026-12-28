@@ -41,6 +41,39 @@ func TestIsAgentFile(t *testing.T) {
 		{"claude rule wrong extension", ".claude/rules/testing.mdc", false},
 		{"md outside claude rules", ".claude/notes.md", false},
 
+		// Other agents' instruction files.
+		{"gemini at root", "GEMINI.md", true},
+		{"gemini nested", "pkg/gemini.md", true},
+		{"cursor legacy rules", ".cursorrules", true},
+		{"windsurf legacy rules", ".windsurfrules", true},
+		{"windsurf rule", ".windsurf/rules/style.md", true},
+		{"windsurf rule wrong extension", ".windsurf/rules/style.txt", false},
+		{"cline rules file", ".clinerules", true},
+		{"cline rules folder", ".clinerules/coding.md", true},
+		{"cline rules folder text", ".clinerules/sub/notes.txt", true},
+		{"cline rules folder other", ".clinerules/image.png", false},
+		{"copilot instructions file", ".github/instructions/go.instructions.md", true},
+		{"copilot prompt file", ".github/prompts/release.prompt.md", true},
+		{"copilot chat mode", ".github/chatmodes/review.chatmode.md", true},
+		{"copilot custom agent", ".github/agents/planner.agent.md", true},
+		{"prompt file outside .github", "docs/release.prompt.md", false},
+		{"claude command", ".claude/commands/deploy.md", true},
+		{"claude namespaced command", ".claude/commands/frontend/component.md", true},
+		{"claude subagent", ".claude/agents/reviewer.md", true},
+
+		// Agent configuration in JSON.
+		{"vscode mcp", ".vscode/mcp.json", true},
+		{"cursor mcp", ".cursor/mcp.json", true},
+		{"cursor mcp mixed case", ".Cursor/MCP.json", true},
+		{"gemini settings", ".gemini/settings.json", true},
+		{"claude settings", ".claude/settings.json", true},
+		{"claude local settings", ".claude/settings.local.json", true},
+		{"claude settings nested package", "svc/.claude/settings.json", true},
+		{"vscode settings", ".vscode/settings.json", false},
+		{"mcp json elsewhere", "config/mcp.json", false},
+		{"settings elsewhere", "settings.json", false},
+		{"claude settings too deep", ".claude/backup/settings.json", false},
+
 		// Things that must not match.
 		{"readme", "README.md", false},
 		{"name as prefix", "AGENTS.md.bak", false},
@@ -286,6 +319,12 @@ func TestDiscoverReportsAgentLinks(t *testing.T) {
 		".cursor/rules":            filepath.Join(outside, "rules"),
 		".claude/rules/shared.md":  filepath.Join(outside, "AGENTS.md"),
 		".github":                  outside,
+		".vscode":                  outside,
+		".windsurf/rules":          filepath.Join(outside, "rules"),
+		".clinerules":              filepath.Join(outside, "rules"),
+		"pkg/.github/prompts":      outside,
+		"pkg/.github/workflows":    outside, // not where agents look
+		"pkg/.vscode/launch.json":  outside, // not where agents look
 		"docs/latest":              outside, // not where agents look
 		"node_modules/x/CLAUDE.md": outside, // excluded directory
 	}
@@ -303,7 +342,8 @@ func TestDiscoverReportsAgentLinks(t *testing.T) {
 		t.Fatalf("Discover() error = %v", err)
 	}
 	assertFiles(t, got.Files, ".claude/rules/real.md", "AGENTS.md")
-	assertFiles(t, got.Links, ".claude/rules/shared.md", ".cursor/rules", ".github", "CLAUDE.md")
+	assertFiles(t, got.Links, ".claude/rules/shared.md", ".clinerules", ".cursor/rules", ".github", ".vscode",
+		".windsurf/rules", "CLAUDE.md", "pkg/.github/prompts")
 
 	want, err := filepath.EvalSymlinks(root)
 	if err != nil {

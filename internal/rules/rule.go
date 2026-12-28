@@ -27,35 +27,73 @@ const (
 	CategoryExfiltration    Category = "exfiltration"
 	CategoryDangerousCode   Category = "dangerous-command"
 	CategoryMCP             Category = "mcp-config"
+	CategoryAgentSettings   Category = "agent-settings"
 	// CategoryCoverage is for files the scanner could not fully inspect.
 	CategoryCoverage Category = "scan-coverage"
 	// CategoryCustom is for rules defined in a configuration file.
 	CategoryCustom Category = "custom"
 )
 
-// Target selects which kind of file a rule inspects.
+// Target selects which kinds of file a rule inspects. Kinds are bits, so a
+// rule can target several (TargetMCP | TargetSettings).
 type Target int
 
 const (
 	// TargetAll is the zero value, so a rule that does not say otherwise
 	// runs on every file. Scanning too much is safer than too little.
-	TargetAll Target = iota
+	TargetAll Target = 0
 	// TargetInstructions is prose instruction files such as AGENTS.md.
-	TargetInstructions
-	// TargetMCP is MCP configuration (.mcp.json).
-	TargetMCP
+	TargetInstructions Target = 1 << 0
+	// TargetMCP is MCP configuration: .mcp.json, .vscode/mcp.json,
+	// .cursor/mcp.json and .gemini/settings.json.
+	TargetMCP Target = 1 << 1
+	// TargetSettings is Claude Code settings: .claude/settings.json and
+	// .claude/settings.local.json.
+	TargetSettings Target = 1 << 2
 )
 
+var targetNames = []struct {
+	t    Target
+	name string
+}{{TargetInstructions, "instructions"}, {TargetMCP, "mcp"}, {TargetSettings, "settings"}}
+
 func (t Target) String() string {
-	switch t {
-	case TargetAll:
+	if t == TargetAll {
 		return "all"
-	case TargetInstructions:
-		return "instructions"
-	case TargetMCP:
-		return "mcp"
 	}
-	return fmt.Sprintf("Target(%d)", int(t))
+	var names []string
+	rest := t
+	for _, n := range targetNames {
+		if t&n.t != 0 {
+			names = append(names, n.name)
+			rest &^= n.t
+		}
+	}
+	if rest != 0 {
+		names = append(names, fmt.Sprintf("Target(%d)", int(rest)))
+	}
+	return strings.Join(names, "+")
+}
+
+// TargetOf returns the kind of agent file at path, a slash-separated path
+// relative to the scan root. It must agree with discovery: every JSON file
+// discovery finds is MCP configuration or agent settings.
+func TargetOf(path string) Target {
+	segments := strings.Split(strings.ToLower(filepath.ToSlash(path)), "/")
+	name := segments[len(segments)-1]
+	parent := ""
+	if n := len(segments); n > 1 {
+		parent = segments[n-2]
+	}
+	switch {
+	case name == ".mcp.json",
+		name == "mcp.json" && (parent == ".vscode" || parent == ".cursor"),
+		name == "settings.json" && parent == ".gemini":
+		return TargetMCP
+	case (name == "settings.json" || name == "settings.local.json") && parent == ".claude":
+		return TargetSettings
+	}
+	return TargetInstructions
 }
 
 // Document is the input to a rule's Check function.
@@ -67,7 +105,7 @@ type Document struct {
 	Text string
 
 	folded *foldedText // set by Run; computed on demand otherwise
-	mcp    *mcpConfig  // set by Run for MCP files; computed on demand otherwise
+	mcp    *mcpConfig  // set by Run for JSON files; computed on demand otherwise
 }
 
 // foldedView returns Text with evasion tricks undone (see foldedText).
@@ -78,7 +116,8 @@ func (d Document) foldedView() *foldedText {
 	return foldText(d.Text)
 }
 
-// mcpView returns Text parsed as an MCP configuration.
+// mcpView returns Text parsed as an MCP configuration. Agent settings use
+// it too, for the parsed JSON (their root and parse error).
 func (d Document) mcpView() *mcpConfig {
 	if d.mcp != nil {
 		return d.mcp
@@ -127,15 +166,15 @@ const maxDetailLength = 200
 func Run(rules []Rule, path string, content []byte) []findings.Finding {
 	doc := Document{Path: path, Text: string(content)}
 	doc.folded = foldText(doc.Text) // shared by every phrase rule
-	target := targetOf(path)
-	if target == TargetMCP {
-		doc.mcp = parseMCP(doc.Text) // shared by every MCP rule
+	target := TargetOf(path)
+	if target == TargetMCP || target == TargetSettings {
+		doc.mcp = parseMCP(doc.Text) // shared by every JSON rule
 	}
 
 	var index *findings.LineIndex // built lazily: most files have no findings
 	var out []findings.Finding
 	for _, rule := range rules {
-		if rule.Target != TargetAll && rule.Target != target {
+		if rule.Target != TargetAll && rule.Target&target == 0 {
 			continue
 		}
 		matches := rule.Check(doc)
@@ -148,13 +187,6 @@ func Run(rules []Rule, path string, content []byte) []findings.Finding {
 		out = append(out, rule.toFindings(doc, index, matches)...)
 	}
 	return findings.Normalize(out)
-}
-
-func targetOf(path string) Target {
-	if strings.EqualFold(filepath.Base(path), ".mcp.json") {
-		return TargetMCP
-	}
-	return TargetInstructions
 }
 
 func (r Rule) toFindings(doc Document, index *findings.LineIndex, matches []Match) []findings.Finding {

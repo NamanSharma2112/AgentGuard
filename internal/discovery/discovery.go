@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -17,11 +18,28 @@ import (
 // agentFileNames are lowercase base names that identify an agent file
 // wherever it appears in the tree.
 var agentFileNames = map[string]bool{
-	"agents.md":               true,
-	"claude.md":               true,
-	"skill.md":                true,
-	".mcp.json":               true,
-	"copilot-instructions.md": true,
+	"agents.md":               true, // many agents (Codex, Copilot, Cursor, Gemini CLI, ...)
+	"claude.md":               true, // Claude Code
+	"gemini.md":               true, // Gemini CLI
+	"skill.md":                true, // Agent Skills
+	".mcp.json":               true, // Claude Code project MCP servers
+	"copilot-instructions.md": true, // GitHub Copilot
+	".cursorrules":            true, // Cursor (legacy single file)
+	".windsurfrules":          true, // Windsurf (legacy single file)
+	".clinerules":             true, // Cline (single-file form)
+}
+
+// promptFileSuffixes name GitHub Copilot's instruction, prompt, chat mode
+// and custom agent files, which live under a .github folder.
+var promptFileSuffixes = []string{".instructions.md", ".prompt.md", ".chatmode.md", ".agent.md"}
+
+// ruleFolders are [parent, child] folder pairs whose Markdown files agents
+// load as instructions, at any depth below the pair.
+var ruleFolders = [][2]string{
+	{".claude", "rules"},    // Claude Code rules
+	{".claude", "commands"}, // Claude Code custom slash commands
+	{".claude", "agents"},   // Claude Code subagents
+	{".windsurf", "rules"},  // Windsurf rules
 }
 
 // DefaultExcludedDirs returns the directory names skipped when Options do
@@ -31,8 +49,8 @@ var agentFileNames = map[string]bool{
 // it may still load the instruction files it holds, so the list keeps to
 // version-control data, installed dependencies and the caches that build
 // tools regenerate. Names such as "dist" or "build" are often committed and
-// are left to an explicit --exclude. No supported agent folder (.claude,
-// .cursor, .github) may ever appear here; a test enforces it.
+// are left to an explicit --exclude. No agent folder (see AgentFolders)
+// may ever appear here; a test enforces it.
 func DefaultExcludedDirs() []string {
 	return []string{
 		".git", "node_modules", "vendor",
@@ -79,16 +97,43 @@ func isAgentFile(path string) bool {
 	segments := strings.Split(strings.ToLower(filepath.ToSlash(path)), "/")
 	name := segments[len(segments)-1]
 	dirs := segments[:len(segments)-1]
+	parent := ""
+	if len(dirs) > 0 {
+		parent = dirs[len(dirs)-1]
+	}
 
 	if agentFileNames[name] {
 		return true
 	}
 
 	switch {
+	case name == "mcp.json":
+		// MCP servers for VS Code (Copilot) and Cursor.
+		return parent == ".vscode" || parent == ".cursor"
+	case name == "settings.json" && parent == ".gemini":
+		// Gemini CLI project settings, which define MCP servers.
+		return true
+	case (name == "settings.json" || name == "settings.local.json") && parent == ".claude":
+		// Claude Code project settings: hooks, permissions, environment.
+		return true
 	case strings.HasSuffix(name, ".mdc"):
 		return hasAdjacentDirs(dirs, ".cursor", "rules")
-	case strings.HasSuffix(name, ".md"):
-		return hasAdjacentDirs(dirs, ".claude", "rules")
+	}
+	for _, suffix := range promptFileSuffixes {
+		if strings.HasSuffix(name, suffix) && slices.Contains(dirs, ".github") {
+			return true
+		}
+	}
+	// Cline loads every Markdown and text file in a .clinerules folder.
+	if slices.Contains(dirs, ".clinerules") && (strings.HasSuffix(name, ".md") || strings.HasSuffix(name, ".txt")) {
+		return true
+	}
+	if strings.HasSuffix(name, ".md") {
+		for _, pair := range ruleFolders {
+			if hasAdjacentDirs(dirs, pair[0], pair[1]) {
+				return true
+			}
+		}
 	}
 	return false
 }
@@ -206,19 +251,38 @@ func Discover(root string, opts Options) (*Result, error) {
 func IsAgentLink(path string) bool { return isAgentLink(path) }
 
 // isAgentLink reports whether a symbolic link sits where agents look for
-// instructions: it has an agent file's name, or it is in (or is) a
-// .claude or .cursor folder, or it is the .github folder.
+// instructions: it has an agent file's name, it is in (or is) a folder
+// that holds only agent configuration (.claude, .cursor, .windsurf,
+// .clinerules), or it is a folder that holds some (.github, its prompt
+// folders, .vscode, .gemini).
 func isAgentLink(path string) bool {
 	if isAgentFile(path) {
 		return true
 	}
 	segments := strings.Split(strings.ToLower(filepath.ToSlash(path)), "/")
 	for _, s := range segments {
-		if s == ".claude" || s == ".cursor" {
+		if agentFolders[s] {
 			return true
 		}
 	}
-	return segments[len(segments)-1] == ".github"
+	last := segments[len(segments)-1]
+	if last == ".github" || last == ".vscode" || last == ".gemini" {
+		return true
+	}
+	return len(segments) > 1 && segments[len(segments)-2] == ".github" && githubAgentFolders[last]
+}
+
+// agentFolders hold agent configuration and nothing else.
+var agentFolders = map[string]bool{".claude": true, ".cursor": true, ".windsurf": true, ".clinerules": true}
+
+// githubAgentFolders are the folders under .github that hold Copilot
+// instruction, prompt, chat mode and agent files.
+var githubAgentFolders = map[string]bool{"instructions": true, "prompts": true, "chatmodes": true, "agents": true}
+
+// AgentFolders returns the names of folders that hold agent configuration,
+// for warnings about excluding them. Each call returns a new slice.
+func AgentFolders() []string {
+	return []string{".claude", ".cursor", ".windsurf", ".clinerules", ".github", ".vscode", ".gemini"}
 }
 
 // sortPaths sorts paths in place. It compares slash-separated forms so the
